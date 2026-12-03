@@ -27,7 +27,9 @@
    * [BFy - Ratio](#bfy---ratio)   
 * [Cxy - SCC morph](#cxy---scc-morph)
    * [C0y-C1y Morph](#c0y-c1y-morph)
-   * [CAy - LoFi Sample](#cay---lofi-sample)
+   * [C4y/C8y - Sample rate (TTVoice)](#c8y---sample-rate)
+   * [C5y/C9y - Sample volume (TTVoice)](#c9y---sample-volume)
+   * [C6y-C7y/CAy-CBy - Sample (TTVoice)](#cay-cby---sample)
    * [CC0 - Morph Carbon Copy](#cc0---morph-carbon-copy)
    * [CEx - Morph type](#cex---morph-type)
    * [CFy - Morph speed](#cfy---morph-speed)
@@ -197,20 +199,25 @@ Divides the current waveform amplitudes in halve to create a waveform with lower
 Resets the waveform to the waveform related to the current instrument.
 
 ## <a name='bxy---psg-auto-envelope'></a>Bxy - PSG Auto Envelope
+DISABLED
 <sup>Secondary effect **[PSG only]**</sup><br>
 _Experimental!_
 *Only available in version 0.12.2*
 
 #### <a name='b0y---reset-adjust'></a>B00 - Reset adjust
+DISABLED
 Resets the fine adjustment of the Envelope period. y value is ignored. 
 
 #### <a name='b1y---adjust-up'></a>B1y - Adjust up
+DISABLED
 Fine adjust ($0 - $F) on top of the auto generated envelope period. Only works when type is set to 1 or 2.
 
 #### <a name='b2y---adjust-down'></a>B2y - Adjust down
+DISABLED
 Fine adjust ($0 - $F) on top of the auto generated envelope period. Only works when type is set to 1 or 2.
 
 #### <a name='bey---type'></a>BEy - Type
+DISABLED
 With the auto envelope effect the envelope period is calculated using the ratio to be in sync with channel tone. This way interesting sounds can be created. The auto envelope will work for instruments that have envelope enabled.
 
 The type has 3 settings:  
@@ -219,6 +226,7 @@ The type has 3 settings:
 * BE2 - Enables Chan ratio calculaton (Chan = Tone*(2^ratio), Env = Chan). This type is more acurate than type 1.  
 
 #### <a name='b1y---ratio'></a>BFy - Ratio
+DISABLED
 Value (0-7) sets the ratio for the auto envelope calculation. Each ratio step represents 1 octave. 
 Ratio 0 - Envelope and Channel will have the same period value.
 Ratio 2 - Envelope and Channel will differ 2 octaves.
@@ -227,19 +235,30 @@ Ratio 2 - Envelope and Channel will differ 2 octaves.
 <sup>Secondary effect **[SCC only]**</sup><br>
 Waveform morphing will morph between 2 waveforms. The morphing is done in 16 steps using variable intervals. Only 1 morph at the same time is possible. Multiple tracks can use the same morphing waveform by using the 'Morph Carbon Copy' command.
 A morph will always complete in the background. 
-Morph in a track is cancelled by a note, rest (-R-), instrument or Bxy effect.
+Morph in a track is cancelled by a note, instrument or Bxy effect. A rest (-R-) does not cancel the Morph Carbon Copy mode.
 
 #### <a name='c0y-c1y-morph'></a>C0y-C1y Morph
 Morph from current waveform (set in instrument macro or by C0y or C1y) into waveform in parameter (00-1F)
 
-#### <a name='cay---lofi-sample'></a>CAy - LoFi Sample
-Play a Lo-Fi sample. If placed next to a note it will be played back at that note. In case of no note the sample is played back  using the default tone in the set in the sample data. Sample uses the track defined volume.
+#### <a name='c8y---sample-rate'></a>C4y/C8y - Sample rate (TTVoice)
+Sets the rate of the one-shot samples on SCCVoice voice A (C4y) or voice B (C8y) as a note of the song's period table, so a one-shot stays in tune with the song: 8 (the default) is B3, about 8 kHz; y - 8 semitones up or down, 0 = an octave down (B2). With A440: 0 = 3951, 1 = 5272, 2 = 5584, 3 = 5917, 4 = 6269, 5 = 6641, 6 = 7046, 7 = 7457, 8 = 7902, 9 = 8363, A = 8860, B = 9395, C = 9943, D = 10559, E = 11186, F = 11853 Hz (A445 Konami about 1% higher). Transpose does not change it. Used by the next sample started with an effect. Starting playback sets it back to 8.
+
+#### <a name='c9y---sample-volume'></a>C5y/C9y - Sample volume (TTVoice)
+Sets the volume (0-F) of the one-shot samples on voice A (C5y) or voice B (C9y). Default F; starting playback sets it back to F. Also changes the volume of a sample that is playing.
+
+#### <a name='cay-cby---sample'></a>C6y-C7y/CAy-CBy - Sample (TTVoice)
+Plays a sample from the SCCVoice cartridge once on voice A (C6y: sample y, C7y: sample 10+y) or voice B (CAy: sample y, CBy: sample 10+y). The sample plays at the rate set with C4y/C8y and stops by itself; a new sample effect, or a note with a sample instrument on that voice, restarts the voice. Stopping playback also stops the sample.
+The samples come from the sample ROM in the SCCVoice cartridge (made with `pak_to_rom.py --header --window both --mode plus`), which TTVoice reads at startup.
 
 #### <a name='cc0---morph-carbon-copy'></a>CC0 - Morph Carbon Copy
 Follow mode (Carbon C0py). The track will follow the current morph waveform.
 
 #### <a name='cex---morph-type'></a>CEx - Morph type
-Sets the morph type. 0 (default) = Start morph from current set waveform (by instrument or effect). 1 = Continue from last written waveform data to SCC.
+Sets the morph type:  
+* CE0 (default) - Start morph from current set waveform (by instrument or effect).  
+* CE1 - Continue from last written waveform data to SCC.  
+* CE2 - Chorus. C0y/C1y mixes the current waveform with waveform y, phase shifted by a step that moves on every CFy interval (32 steps, then it wraps around). The chorus keeps running until it is cancelled. The current waveform is mixed at 1/4 and waveform y at 1/2 of their amplitude, to prevent clipping.  
+* CE3 - Chorus as CE2, but the phase shift restarts on every new note in the track that started the chorus.
 
 #### <a name='cfy---morph-speed'></a>CFy - Morph speed
 Sets the speed of the morphing. between the 16 steps. 0 = total time is 16 tics (CFF = 256 tics (50hz 5,12sec/ 60Hz 4,27sec)

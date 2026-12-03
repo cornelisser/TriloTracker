@@ -37,7 +37,6 @@ IFDEF TTSCC
 0:	dec	a
 	;--- 3: Sample editor
 	jr.	nz,0f
-		call	processkey_sampleeditor
 		jr.	_main_dispatch_END
 ELSE
 0:	dec	a
@@ -67,7 +66,6 @@ IFDEF TTSCC
 0:	dec	a
 	;--- 7: Sample file dialog
 	jr.	nz,0f
-		call	processkey_sam_filedialog
 		jr.	_main_dispatch_END
 
 
@@ -200,6 +198,11 @@ start_playback:
 ;	di		
 	ld	a,1			; replay mode 1 = play song
 _start_playback_continue:
+IFDEF TTVOICE
+	push	af
+	call	sccv_song_start		; one-shot rate and volume to their defaults, as the re-player
+	pop	af
+ENDIF
 	ld	(replay_mode),a
 	call	replay_init_pre
 	;--- now reset any speed changes by the pre scan.

@@ -15,7 +15,6 @@
    * [Voice Editor](#voice-editor)
    * [FM Instrument Dialog](#fm-instrument-dialog)
 * [Drum Editor](#drum-editor)
-* [Sample Editor](#sample-editor)
 <!-- vscode-markdown-toc-config
       numbering=false
       autoSave=true
@@ -37,7 +36,6 @@ Key(s) | Function
  `[F1]`+`[SHIFT]` | Play song in step-mode from current pattern/order
  `[F2]` | Open instrument editor
  `[F3]` | Open drum editor [FM]
- `[F3]` | Open sample editor [SCC]
  `[F4]` | Open track manager
  `[F5]` | Open file dialog
  `[F5]`+`[SHIFT]` | Open the configuration editor
@@ -246,15 +244,5 @@ Key(s) | Function
  `[ENTER]` | Toggle percussion bit
  `[CTRL]`+`[N]` | Set drum name
  `[NUMKEY -]`/`[NUMKEY +]` | Drum down/up
-
-
-## <a name='sample-editor'></a>Sample Editor
-
-Key(s) | Function
-------- | -------
- `[ESC]` | Exit sample editor
- `[F5]` | Open sample file dialog
- `[CTRL]`+`[UP]/[DOWN]` | Change sample
-
 
 

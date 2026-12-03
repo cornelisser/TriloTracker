@@ -10,7 +10,10 @@ disk_workdir	ds 96;64
 disk_fib		ds 66;64
 disk_wildcard	ds 32;14
 disk_entries	ds 1		; number of file entries in buffer
-disk_handle		ds 1		; used for reading writing to a file
+disk_handle		db 0xFF		; used for reading writing to a file (0xFF = none open)
+disk_savename	ds 13		; save_safe: the name to save to (8.3 + 0)
+disk_tempname	ds 13		; save_safe: the temp file name (8.$$$ + 0)
+disk_saveroutine	dw 0		; save_safe / create_safe: the routine to call
 disk_drives		ds 1		; the available drives (bits are set)
 disk_dir_stat	ds 1		; indicates if we want dirs or files
 
@@ -405,44 +408,12 @@ _dir_noentry:
 ; A contains the error
 ;===========================================================	
 open_file:
-	push af
-	push hl
-	
-
-	;--- first concat workdir and wildcard
-	ld	hl,disk_workdir
-	ld	de,buffer
-0:
-	ld	a,(hl)
-	and	a
-	jr.	z,1f		; 0 marks end of workdir
-	
-	ld	(de),a
-	inc	hl
-	inc	de
-	jr.	0b
-
-1:	
-	pop	hl		; The filename to load
-0:
-	ld	a,(hl)
-	and	a
-	jr.	z,1f		; 0 marks end of the filename
-	
-	ld	(de),a
-	inc	hl
-	inc	de
-	jr.	0b	
-1:	
-	ld	(de),a
-
-	; Try to open the file for reading
-	pop	af		; a contains the open mode byte
-	ld	de,buffer
-	ld	c,(_OPEN)
+	push	af
+	call	build_path		; DE = workdir + filename
+	pop	af			; a contains the open mode byte
+	ld	c,_OPEN
 	call	DOS
 	and	a
-		
 	ret
 
 
@@ -458,44 +429,39 @@ open_file:
 ; A contains the error
 ;===========================================================	
 create_file:
-	push af
-	push hl		; store pointer to the filename
-	
+	push	af
+	call	build_path		; DE = workdir + filename (keeps B)
+	pop	af			; a contains the mode byte
+	ld	c,_CREATE
+	call	DOS
+	and	a
+	ret
 
-	;--- first concat workdir and filename
+
+;===========================================================
+; --- build_path
+;
+; HL = filename -> DE = buffer = workdir + filename + 0. Keeps BC.
+;===========================================================
+build_path:
+	push	hl
 	ld	hl,disk_workdir
 	ld	de,buffer
-0:
-	ld	a,(hl)
+0:	ld	a,(hl)			; loop over the workdir up to its 0
 	and	a
-	jr.	z,1f		; 0 marks end of workdir
-	
+	jr.	z,1f
 	ld	(de),a
 	inc	hl
 	inc	de
 	jr.	0b
-
-1:	
-	pop	hl		; The filename to create
-0:
-	ld	a,(hl)
-	and	a
-	jr.	z,1f		; 0 marks end of the filename
-	
+1:	pop	hl				; workdir done: add the filename
+2:	ld	a,(hl)			; loop over the filename, its 0 included
 	ld	(de),a
 	inc	hl
 	inc	de
-	jr.	0b	
-1:	
-	ld	(de),a
-
-	; Try to open the file for writing
-	pop	af		; a contains the mode byte
-	ld	de,buffer
-	ld	c,(_CREATE)
-	call	DOS
 	and	a
-		
+	jr.	nz,2b
+	ld	de,buffer
 	ret
 
 
@@ -567,12 +533,13 @@ write_file:
 ;===========================================================
 ; --- close_file
 ;
-; 
-; variable 'disk_handle' needs to contain valid file handle
-;===========================================================	
+; variable 'disk_handle' needs to contain valid file handle;
+; it is set to 0xFF (no file open) here.
+;===========================================================
 close_file:
-	ld	a,(disk_handle)
-	ld	b,a
+	ld	hl,disk_handle
+	ld	b,(hl)
+	ld	(hl),0xFF
 	ld	c,_CLOSE
 	call	DOS	
 	and	a
@@ -609,88 +576,160 @@ open_directory:
 ; Deletes a file. HL needs to point to the file
 ;===========================================================	
 delete_file:
-	push hl
-	
-	;--- first concat workdir and wildcard
-	ld	hl,disk_workdir
-	ld	de,buffer
-0:
-	ld	a,(hl)
-	and	a
-	jr.	z,1f		; 0 marks end of workdir
-	
-	ld	(de),a
-	inc	hl
-	inc	de
-	jr.	0b
-
-1:	
-	pop	hl		; The filename to load
-0:
-	ld	a,(hl)
-	and	a
-	jr.	z,1f		; 0 marks end of the filename
-	
-	ld	(de),a
-	inc	hl
-	inc	de
-	jr.	0b	
-1:	
-	ld	(de),a
-
-	; Try to open the file for reading
-	ld	de,buffer
+	call	build_path
 	ld	c,_DELETE
 	call	DOS
-	and	a	
+	and	a
 	ret
+
+
+;===========================================================
+; --- create_safe
+;
+; Save under a name from the file dialog. HL = filename,
+; DE = the save routine (save_infile etc.).
+; If the file exists, ask before it is overwritten.
+;===========================================================
+create_safe:
+	ld	(disk_saveroutine),de
+	call	reset_hook
+	ld	(_catch_stackpointer),sp
+	push	hl				; save the pointer to the filename
+	ld	a,00000000b
+	ld	b,10000000b		; create new flag (no overwrite)
+	call	create_file
+	pop	hl
+	jr.	z,1f			; the name is free
+	cp	0xCB			; .FILEX: the file exists
+	jr.	nz,catch_diskerror
+	push	hl				; ask to overwrite
+	call	window
+	pop	hl
+	or	0x20			; 'Y' -> 'y'
+	cp	"y"
+	jr.	z,2f
+	jr.	set_hook			; "No": nothing saved
+1:	push	hl				; name free and now an empty file: delete it
+	ld	a,b
+	ld	(disk_handle),a
+	call	close_file
+	pop	hl
+	push	hl
+	call	delete_file
+	pop	hl
+2:	ld	de,(disk_saveroutine)	; save it (via a temp file)
+	push	de
+	ret
+
+
+;===========================================================
+; --- save_safe
+;
+; Save a file without risk for the original. HL = filename,
+; DE = routine that writes the data to (disk_handle).
+; The data goes to a temp file (name.$$$) first. Only when that
+; file is complete and closed, the original is deleted and the
+; temp file is renamed to it. On an error (catch_diskerror) the
+; temp file is deleted and the original stays as it was.
+;===========================================================
+save_safe:
+	ld	(disk_saveroutine),de
+	ld	de,_ss_failed		; catch_diskerror returns to _ss_failed
+	push	de
+	ld	(_catch_stackpointer),sp
+	call	reset_hook
+	ld	a,0xFF
+	ld	(disk_handle),a		; no file open yet
+
+	;--- copy the name to disk_savename (max 8.3)
+	ld	de,disk_savename
+	ld	b,12
+0:	ld	a,(hl)			; loop over the name characters (B = left)
+	ld	(de),a
+	and	a
+	jr.	z,1f
+	inc	hl
+	inc	de
+	djnz	0b
+	xor	a
+	ld	(de),a			; end a name that was too long
+1:	;--- temp name = the name up to its extension (max 8) + ".$$$"
+	ld	hl,disk_savename
+	ld	de,disk_tempname
+	ld	b,8
+2:	ld	a,(hl)			; loop over the name up to its '.' (B = left)
+	and	a
+	jr.	z,3f
+	cp	"."
+	jr.	z,3f
+	ld	(de),a
+	inc	hl
+	inc	de
+	djnz	2b
+3:	ld	hl,_SS_TEMPEXT		; name part done: add the temp extension
+	ld	bc,5
+	ldir
+
+	;--- write the temp file (an old one is overwritten)
+	ld	hl,disk_tempname
+	xor	a
+	ld	b,a				; required attributes. 0=overwrite
+	call	create_file
+	call	nz,catch_diskerror
+	ld	a,b
+	ld	(disk_handle),a
+	call	set_songpage
+	ld	hl,(disk_saveroutine)
+	call	_ss_jumphl			; write the data
+	call	close_file
+	call	nz,catch_diskerror
+
+	;--- the temp file is complete: replace the original by it
+	ld	hl,disk_savename
+	call	delete_file
+	jr.	z,0f
+	cp	0xD7				; .NOFIL: there was no original
+	call	nz,catch_diskerror	; the original stays, the temp file goes
+0:	ld	hl,disk_tempname		; original gone: rename the temp file
+	call	build_path
+	ld	hl,disk_savename
+	ld	c,_RENAME
+	call	DOS
+	and	a
+	call	nz,window			; show the error; the data stays in name.$$$
+	pop	de				; drop the _ss_failed return
+	jr.	set_hook
+
+;--- A failed save ends here (via catch_diskerror): close and delete
+;    the temp file. The original file is not touched.
+_ss_failed:
+	call	set_songpage_safe
+	call	reset_hook
+	ld	a,(disk_handle)
+	inc	a
+	call	nz,close_file		; close the temp file if it is open
+	ld	hl,disk_tempname
+	call	delete_file			; errors ignored: there may be no temp file
+	jr.	set_hook
+
+_ss_jumphl:
+	jp	(hl)
+
+_SS_TEMPEXT:	db	".$$$",0
 
 
 
 ;===========================================================
 ; --- create_infile
 ;
-; creat a in file. HL needs to point to the file
-; Original file is backed up if the file existed.
+; Save under a name from the file dialog. HL needs to point
+; to the file. Asks before an existing file is overwritten.
 ;===========================================================	
 create_infile:
-	call	reset_hook
-	ld	(_catch_stackpointer),sp
-	push	hl			; save hl for overwrite handling
-	ld	a,00000000b
-	ld	b,10000000b		; create new flag (no overwrite)
-	call	create_file
-	pop	hl			; restore hl for overwrite retry
+	ld	de,save_infile
+	jr.	create_safe
 
-	;--- need to catch overwrite? error.
-	and	a
-	jr.	z,_create_in_continue	; continue if there are no errors
-	;--- check for "File alread exists ("_FILEX" 0xCB)
-	cp	0xCB
-	jr.	z,_cif_overwrite
-	
-	;--- general error display
-	call	catch_diskerror 		; display the error
-	call	set_hook
-	ret
-	
-;-- Handles the overwrite option
-_cif_overwrite:
-	push	hl				; save the pointer to the filename
-	call	window
-	cp	"Y"
-	jr.	z,0f
-	cp	"y"
-	jr.	nz,1f		; nope stop
-0:	
-	;--- start overwriting
-	call	reset_hook
-	pop	hl				; restore the  pointer to the filename
-	jr.	save_infile		; if result is '0' (YES overwrite the file)
 
-1:	call	set_hook			; The result is "NO"
-	ret
-	
 ;===========================================================
 ; --- save_infile
 ;
@@ -698,27 +737,9 @@ _cif_overwrite:
 ; Original file is backed up
 ;===========================================================	
 save_infile:
-	ld	(_catch_stackpointer),sp
-	call	reset_hook
-
-;	call	backup_file
-
-	ld	a,00000000b
-	ld	b,00000000b		; required attributes. 0=overwrite
-	call	create_file
-
-	;--- Check for errors
-	; if error then restore backup
-	and	a
-;	jr.	nz,catch_diskerror ;<- replace with restore
-	call	nz,catch_diskerror
-	
-_create_in_continue:
-	ld	a,b
-	ld	(disk_handle),a
-
-;	ld	a,(current_song)
-	call	set_songpage
+	ld	de,_save_infile_data
+	jr.	save_safe
+_save_infile_data:			; write the data to (disk_handle)
 
 	
 	;--- Write header
@@ -754,6 +775,12 @@ IFDEF TTSCC
 	;--- Write waveform
 	;--- calculate the current wave pos in RAM
 	ld	a,(instrument_waveform)	; get the current waveform
+IFDEF TTVOICE
+	cp	SCCV_WAVE_SAMPLE
+	ld	hl,waveform_buffer	; sample instrument: no waveform, use a buffer
+	ld	de,32				; bytes of waveform data in the file
+	jr.	nc,99f
+ENDIF
 	ld	hl,_WAVESSCC
 	ld	de,32
 	and	a
@@ -792,57 +819,20 @@ ELSE
 
 ENDIF
 	
-	call	close_file
-	;catch error here
-
-	call	set_hook
 	ret
 
 
 ;===========================================================
 ; --- create_insfile
 ;
-; creat a ins file. HL needs to point to the file
-; Original file is backed up if the file existed.
+; Save under a name from the file dialog. HL needs to point
+; to the file. Asks before an existing file is overwritten.
 ;===========================================================	
 create_insfile:
-	call	reset_hook
-	ld	(_catch_stackpointer),sp
-	push	hl			; save hl for overwrite handling
-	ld	a,00000000b
-	ld	b,10000000b		; create new flag (no overwrite)
-	call	create_file
-	pop	hl			; restore hl for overwrite retry
+	ld	de,save_insfile
+	jr.	create_safe
 
-	;--- need to catch overwrite? error.
-	and	a
-	jr.	z,_create_ins_continue	; continue if there are no errors
-	;--- check for "File alread exists ("_FILEX" 0xCB)
-	cp	0xCB
-	jr.	z,_cisf_overwrite
-	
-	;--- general error display
-	call	catch_diskerror 		; display the error
-	call	set_hook
-	ret
-	
-;-- Handles the overwrite option
-_cisf_overwrite:
-	push	hl				; save the pointer to the filename
-	call	window
-	cp	"Y"
-	jr.	z,0f
-	cp	"y"
-	jr.	nz,1f		; nope stop
-0:	
-	;--- start overwriting
-	call	reset_hook
-	pop	hl				; restore the  pointer to the filename
-	jr.	save_insfile		; if result is '0' (YES overwrite the file)
-1:
-	call	set_hook			; The result is "NO"
-	ret
-	
+
 ;===========================================================
 ; --- save_insfile
 ;
@@ -850,27 +840,9 @@ _cisf_overwrite:
 ; 
 ;===========================================================	
 save_insfile:
-	ld	(_catch_stackpointer),sp
-	call	reset_hook
-
-;	call	backup_file
-
-	ld	a,00000000b
-	ld	b,00000000b		; required attributes. 0=overwrite
-	call	create_file
-
-	;--- Check for errors
-	; if error then restore backup
-	and	a
-;	jr.	nz,catch_diskerror ;<- replace with restore
-	call	nz,catch_diskerror
-	
-_create_ins_continue:
-	ld	a,b
-	ld	(disk_handle),a
-
-;	ld	a,(current_song)
-	call	set_songpage
+	ld	de,_save_insfile_data
+	jr.	save_safe
+_save_insfile_data:			; write the data to (disk_handle)
 
 	
 	;--- Write header
@@ -917,10 +889,6 @@ ELSE
 
 ENDIF
 	
-	call	close_file
-	call	nz,catch_diskerror
-	
-	call	set_hook
 	ret
 
 
@@ -930,47 +898,12 @@ ENDIF
 ;===========================================================
 ; --- create_mafile
 ;
-; creat a ma file. HL needs to point to the file
-; Original file is backed up if the file existed.
+; Save under a name from the file dialog. HL needs to point
+; to the file. Asks before an existing file is overwritten.
 ;===========================================================	
 create_mafile:
-	;push	hl			; save hl for overwrite handling
-	call	reset_hook
-	ld	(_catch_stackpointer),sp
-	push	hl
-	ld	a,00000000b
-	ld	b,10000000b		; create new flag (no overwrite)
-	call	create_file
-	pop	hl			; restore hl for overwrite retry
-
-	;--- need to catch overwrite? error.
-	and	a
-	jr.	z,_create_ma_continue	; continue if there are no errors
-	;--- check for "File alread exists ("_FILEX" 0xCB)
-	cp	0xCB
-	jr.	z,_cmaf_overwrite
-	
-	;--- general error display
-	call	catch_diskerror 		; display the error
-	call	set_hook
-	ret
-	
-;-- Handles the overwrite option
-_cmaf_overwrite:
-	push	hl				; save the pointer to the filename
-	call	window
-	cp	"Y"
-	jr.	z,0f
-	cp	"y"
-	jr.	nz,1f		; nope stop
-0:	
-	;--- start overwriting
-	call	reset_hook
-	pop	hl				; restore the  pointer to the filename
-	jr.	save_mafile		; if result is '0' (YES overwrite the file)
-1:
-	call	set_hook			; The result is "NO"
-	ret
+	ld	de,save_mafile
+	jr.	create_safe
 
 
 ;===========================================================
@@ -980,27 +913,9 @@ _cmaf_overwrite:
 ; Original file is backed up
 ;===========================================================	
 save_mafile:
-	ld	(_catch_stackpointer),sp
-	call	reset_hook
-
-;	call	backup_file
-
-	ld	a,00000000b
-	ld	b,00000000b		; required attributes. 0=overwrite
-	call	create_file
-
-	;--- Check for errors
-	; if error then restore backup
-	and	a
-;	jr.	nz,catch_diskerror ;<- replace with restore
-	call	nz,catch_diskerror
-
-_create_ma_continue:
-	ld	a,b
-	ld	(disk_handle),a
-
-;	ld	a,(current_song)
-	call	set_songpage
+	ld	de,_save_mafile_data
+	jr.	save_safe
+_save_mafile_data:			; write the data to (disk_handle)
 
 	
 	;--- Write header
@@ -1040,10 +955,6 @@ _create_ma_continue:
 	call	write_file
 	call	nz,catch_diskerror
 		
-	call	close_file
-	call	nz,catch_diskerror
-
-	call	set_hook
 	ret
 
 
@@ -1052,47 +963,14 @@ _create_ma_continue:
 ;===========================================================
 ; --- create_masfile
 ;
-; creat a mas file. HL needs to point to the file
-; Original file is backed up if the file existed.
+; Save under a name from the file dialog. HL needs to point
+; to the file. Asks before an existing file is overwritten.
 ;===========================================================	
 create_masfile:
-	call	reset_hook
-	ld	(_catch_stackpointer),sp
-	push	hl			; save hl for overwrite handling
-	ld	a,00000000b
-	ld	b,10000000b		; create new flag (no overwrite)
-	call	create_file
-	pop	hl			; restore hl for overwrite retry
+	ld	de,save_masfile
+	jr.	create_safe
 
-	;--- need to catch overwrite? error.
-	and	a
-	jr.	z,_create_mas_continue	; continue if there are no errors
-	;--- check for "File alread exists ("_FILEX" 0xCB)
-	cp	0xCB
-	jr.	z,_cmasf_overwrite
-	
-	;--- general error display
-	call	catch_diskerror 		; display the error
-	call	set_hook
-	ret
-	
-;-- Handles the overwrite option
-_cmasf_overwrite:
-	push	hl				; save the pointer to the filename
-	call	window
-	cp	"Y"
-	jr.	z,0f
-	cp	"y"
-	jr.	nz,1f		; nope stop
-0:	
-	;--- start overwriting
-	call	reset_hook
-	pop	hl				; restore the  pointer to the filename
-	jr.	save_masfile		; if result is '0' (YES overwrite the file)
-1:
-	call	set_hook			; The result is "NO"
-	ret
-	
+
 ;===========================================================
 ; --- save_masfile
 ;
@@ -1100,26 +978,9 @@ _cmasf_overwrite:
 ; 
 ;===========================================================	
 save_masfile:
-	ld	(_catch_stackpointer),sp
-	call	reset_hook
-
-;	call	backup_file
-
-	ld	a,00000000b
-	ld	b,00000000b		; required attributes. 0=overwrite
-	call	create_file
-
-	;--- Check for errors
-	; if error then restore backup
-	and	a
-	;jr.	nz,catch_diskerror ;<- replace with restore
-	call	nz,catch_diskerror
-_create_mas_continue:
-	ld	a,b
-	ld	(disk_handle),a
-
-;	ld	a,(current_song)
-	call	set_songpage
+	ld	de,_save_masfile_data
+	jr.	save_safe
+_save_masfile_data:			; write the data to (disk_handle)
 
 	
 	;--- Write header
@@ -1150,10 +1011,6 @@ _create_mas_continue:
 	call	nz,catch_diskerror
 	
 		
-	call	close_file
-	call	nz,catch_diskerror
-
-	call	set_hook
 	ret
 
 
@@ -1184,50 +1041,16 @@ ENDIF
 ;===========================================================
 ; --- create_wafile
 ;
-; creat a wa file. HL needs to point to the file
-; Original file is backed up if the file existed.
+; Save under a name from the file dialog. HL needs to point
+; to the file. Asks before an existing file is overwritten.
 ;===========================================================	
 create_wafile:
 IFDEF TTSCC
-	call	reset_hook
-	ld	(_catch_stackpointer),sp
-	push	hl			; save hl for overwrite handling
-	ld	a,00000000b
-	ld	b,10000000b		; create new flag (no overwrite)
-	call	create_file
-	pop	hl			; restore hl for overwrite retry
-
-	;--- need to catch overwrite? error.
-	and	a
-	jr.	z,_create_wa_continue	; continue if there are no errors
-	;--- check for "File alread exists ("_FILEX" 0xCB)
-	cp	0xCB
-	jr.	z,_cwaf_overwrite
-	
-	;--- general error display
-	call	catch_diskerror 		; display the error
-	call	set_hook
+	ld	de,save_wafile
+	jr.	create_safe
+ELSE
 	ret
-	
-;-- Handles the overwrite option
-_cwaf_overwrite:
-	push	hl				; save the pointer to the filename
-	call	window
-	cp	"Y"
-	jr.	z,0f
-	cp	"y"
-	jr.	nz,1f		; nope stop
-0:	
-	;--- start overwriting
-	call	reset_hook
-	pop	hl				; restore the  pointer to the filename
-	jr.	save_wafile		; if result is '0' (YES overwrite the file)
-1:
-	call	set_hook			; The result is "NO"
 ENDIF
-	ret
-
-
 
 
 IFDEF TTSCC
@@ -1238,27 +1061,9 @@ IFDEF TTSCC
 ; Original file is backed up
 ;===========================================================	
 save_wafile:
-	ld	(_catch_stackpointer),sp
-	call	reset_hook
-
-;	call	backup_file
-
-	ld	a,00000000b
-	ld	b,00000000b		; required attributes. 0=overwrite
-	call	create_file
-
-	;--- Check for errors
-	; if error then restore backup
-	and	a
-;	jr.	nz,catch_diskerror ;<- replace with restore
-	call	nz,catch_diskerror
-	
-_create_wa_continue:
-	ld	a,b
-	ld	(disk_handle),a
-
-;	ld	a,(current_song)
-	call	set_songpage
+	ld	de,_save_wafile_data
+	jr.	save_safe
+_save_wafile_data:			; write the data to (disk_handle)
 
 	
 	;--- Write header
@@ -1271,6 +1076,12 @@ _create_wa_continue:
 	;--- Write waveform
 	;--- calculate the current wave pos in RAM
 	ld	a,(instrument_waveform)	; get the current waveform
+IFDEF TTVOICE
+	cp	SCCV_WAVE_SAMPLE
+	ld	hl,waveform_buffer	; sample instrument: no waveform, use a buffer
+	ld	de,32				; bytes of waveform data in the file
+	jr.	nc,99f
+ENDIF
 	ld	hl,_WAVESSCC
 	ld	de,32
 	and	a
@@ -1289,10 +1100,6 @@ _create_wa_continue:
  
 
 	
-	call	close_file
-	call	nz,catch_diskerror
-
-	call	set_hook
 	ret
 ELSE
 ;===========================================================
@@ -1302,27 +1109,9 @@ ELSE
 ; 
 ;===========================================================	
 save_vofile:
-	ld	(_catch_stackpointer),sp
-	call	reset_hook
-
-;	call	backup_file
-
-	ld	a,00000000b
-	ld	b,00000000b		; required attributes. 0=overwrite
-	call	create_file
-
-	;--- Check for errors
-	; if error then restore backup
-	and	a
-;	jr.	nz,catch_diskerror ;<- replace with restore
-	call	nz,catch_diskerror
-	
-;_create_va_continue:
-	ld	a,b
-	ld	(disk_handle),a
-
-;	ld	a,(current_song)
-	call	set_songpage
+	ld	de,_save_vofile_data
+	jr.	save_safe
+_save_vofile_data:			; write the data to (disk_handle)
 
 	
 	;--- Write header
@@ -1351,10 +1140,6 @@ save_vofile:
  
 
 	
-	call	close_file
-	call	nz,catch_diskerror
-
-	call	set_hook
 	ret
 
 
@@ -1365,27 +1150,9 @@ save_vofile:
 ; 
 ;===========================================================	
 save_vosfile:
-	ld	(_catch_stackpointer),sp
-	call	reset_hook
-
-;	call	backup_file
-
-	ld	a,00000000b
-	ld	b,00000000b		; required attributes. 0=overwrite
-	call	create_file
-
-	;--- Check for errors
-	; if error then restore backup
-	and	a
-;	jr.	nz,catch_diskerror ;<- replace with restore
-	call	nz,catch_diskerror
-	
-;_create_va_continue:
-	ld	a,b
-	ld	(disk_handle),a
-
-;	ld	a,(current_song)
-	call	set_songpage
+	ld	de,_save_vosfile_data
+	jr.	save_safe
+_save_vosfile_data:			; write the data to (disk_handle)
 
 	
 	;--- Write header
@@ -1402,10 +1169,6 @@ save_vosfile:
 	call	nz,catch_diskerror
  
 	
-	call	close_file
-	call	nz,catch_diskerror
-
-	call	set_hook
 	ret
 
 
@@ -1419,51 +1182,19 @@ ENDIF
 ;===========================================================
 ; --- create_wasfile
 ;
-; creat a was file. HL needs to point to the file
-; Original file is backed up if the file existed.
+; Save under a name from the file dialog. HL needs to point
+; to the file. Asks before an existing file is overwritten.
 ;===========================================================	
 create_wasfile:
 IFDEF TTSCC
-	call	reset_hook
-	ld	(_catch_stackpointer),sp
-	push	hl			; save hl for overwrite handling
-	ld	a,00000000b
-	ld	b,10000000b		; create new flag (no overwrite)
-	call	create_file
-	pop	hl			; restore hl for overwrite retry
-
-	;--- need to catch overwrite? error.
-	and	a
-	jr.	z,_create_was_continue	; continue if there are no errors
-	;--- check for "File alread exists ("_FILEX" 0xCB)
-	cp	0xCB
-	jr.	z,_cwasf_overwrite
-	
-	;--- general error display
-	call	catch_diskerror 		; display the error
-	call	set_hook
+	ld	de,save_wasfile
+	jr.	create_safe
+ELSE
 	ret
-	
-;-- Handles the overwrite option
-_cwasf_overwrite:
-	push	hl				; save the pointer to the filename
-	call	window
-	cp	"Y"
-	jr.	z,0f
-	cp	"y"
-	jr.	nz,1f		; nope stop
-0:	
-	;--- start overwriting
-	call	reset_hook
-	pop	hl				; restore the  pointer to the filename
-	jr.	save_wasfile		; if result is '0' (YES overwrite the file)
-1:
-	call	set_hook			; The result is "NO"
 ENDIF
-	ret
 
 
-IFDEF TTSCC	
+IFDEF TTSCC
 ;===========================================================
 ; --- save_wasfile
 ;
@@ -1471,27 +1202,9 @@ IFDEF TTSCC
 ; 
 ;===========================================================	
 save_wasfile:
-	ld	(_catch_stackpointer),sp
-	call	reset_hook
-
-;	call	backup_file
-
-	ld	a,00000000b
-	ld	b,00000000b		; required attributes. 0=overwrite
-	call	create_file
-
-	;--- Check for errors
-	; if error then restore backup
-	and	a
-;	jr.	nz,catch_diskerror ;<- replace with restore
-	call	nz,catch_diskerror
-
-_create_was_continue:
-	ld	a,b
-	ld	(disk_handle),a
-
-;	ld	a,(current_song)
-	call	set_songpage
+	ld	de,_save_wasfile_data
+	jr.	save_safe
+_save_wasfile_data:			; write the data to (disk_handle)
 
 	
 	;--- Write header
@@ -1509,9 +1222,6 @@ _create_was_continue:
 	call	write_file	 
 	call	nz,catch_diskerror
 	
-	call	close_file
-;	call	nz,catch_diskerror
-	call	set_hook
 	ret
 
 ENDIF
@@ -1572,16 +1282,33 @@ open_infile:
 
 
 	;--- read macro
-	;--- Calculate the position in RAM of current sample	
+	;--- Calculate the position in RAM of current sample
 	call	get_instrument_address
 	ex	de,hl
 	call	read_file
 	call	nz,catch_diskerror
 
-IFDEF	TTSCC	
+IFDEF TTVOICE
+	;--- a sample instrument from the file keeps its sample (waveform 32-63)
+	call	get_instrument_address
+	inc	hl
+	inc	hl
+	ld	a,(hl)			; waveform of the loaded instrument
+	cp	SCCV_WAVE_SAMPLE
+	jr.	c,99f
+	ld	(instrument_waveform),a	; its waveform data then goes to waveform_buffer
+99:
+ENDIF
+IFDEF	TTSCC
 	;--- Read waveform
 	;--- calculate the current wave pos in RAM
 	ld	a,(instrument_waveform)	; get the current waveform
+IFDEF TTVOICE
+	cp	SCCV_WAVE_SAMPLE
+	ld	hl,waveform_buffer	; sample instrument: no waveform, use a buffer
+	ld	de,32				; bytes of waveform data in the file
+	jr.	nc,99f
+ENDIF
 	ld	hl,_WAVESSCC
 	ld	de,32
 	and	a
@@ -1766,6 +1493,12 @@ open_wafile:
 	;--- Read waveform
 	;--- calculate the current wave pos in RAM
 	ld	a,(instrument_waveform)	; get the current waveform
+IFDEF TTVOICE
+	cp	SCCV_WAVE_SAMPLE
+	ld	hl,waveform_buffer	; sample instrument: no waveform, use a buffer
+	ld	de,32				; bytes of waveform data in the file
+	jr.	nc,99f
+ENDIF
 	ld	hl,_WAVESSCC
 	ld	de,32
 	and	a
@@ -2001,221 +1734,110 @@ open_mafile:
 	ret
 
 
-IFDEF TTSCC
+;--- SCCVoice samples come from the cartridge ROM; sample-pak loading is no longer used
+;IFDEF TTVOICE
+;===========================================================
+; --- open_samkfile
+;
+; Open a sam file. In hihgest segment
+; Data is loaded into the current song
+;===========================================================
+;open_samfile:
+;	ret
 ;===========================================================
 ; --- open_pakfile
 ;
-; Open a pak file. In hihgest segment
-; Data is loaded into the current song
-;===========================================================
-open_samfile:
-	call	reset_hook
-	ld	(_catch_stackpointer),sp
-
-	;--- store the name of the sample_current
-	push	hl
-	ld	a,(sample_current)
-[3]	add	a	; times 8
-	ld	de,sample_names
-	add	a,e
-	ld	e,a
-	jr.	nc,99f
-	inc	d
-99:
-	ld	b,8
-.nameloop:
-	ld	a,(hl)
-	cp	'.'		; stop if extension starts
-	jr.	z,0f
-	ldi				; p is reset if  bc = 0
-	jp	p,.nameloop
-
-0:
-	pop	hl
-	ld	a,00000001b		; NO write
-	call	open_file
-	
-	;--- Check for errors
-	and	a
-	call	nz,catch_diskerror
-	
-	ld	a,b
-	ld	(disk_handle),a
-	
-	;--- Set the highest segment
-	call	set_samplepage
-
-
-	;--- Read header + version (skipped for now)
-	ld	de,buffer
-	ld	hl,4
-	call	read_file
-	call	nz,catch_diskerror
-
-	;--- Get loop pos
-	ld	h,$80
-	ld	a,(sample_current)
-[3]	add	a
-	add	6
-	ld	l,a
-
-	ld	de,buffer+2
-	ld	a,(de)
-	cp	$4D	; "M"
-	jp	nc,.noloopval
-.loopval:
-	ld	(hl),a
-	inc	de
-	inc	hl
-	ld	a,(de)
-	ld	(hl),a
-	jp	99f
-.noloopval:
-	ld	(hl),255
-	inc	hl
-	ld	(hl),255	
-99:
-	;--- Read base tone
-	ld	de,$8000		
-	ld	a,(sample_current)
-[3]	add	a		; times 8
-	add	a,e
-	ld	e,a
-
-	ld	hl,2
-	call	read_file
-	call	nz,catch_diskerror
-
-
-	;--- Get/Set start address of the data
-	ld	a,(sample_end)		; Get start of free sample RAM
-	ld	(de),a
-	inc	de
-	ld	a,(sample_end+1)
-	ld	(de),a
-
-	ld	ix,0				; number of frames = len
-	ld	de,(sample_end)
-.read_frame:
-	;--- read period/end delimiter
-	ld	hl,2	
-	call	read_file
-	call	nz,catch_diskerror	
-
-	;--- Check for end delimitor
-	dec	de
-	ld	a,(de)
-	cp	$ff
-	jr.	nz,.read_wav
-	ld	b,a
-	dec	de
-	ld	a,(de)
-	inc	de	
-	cp	b
-	jr.	z,.read_end
-
-	;--- read wave data
-.read_wav:
-	inc	de
-	;--- Check if memory limit is reached ($bfff - frame (34) - loop offset (2)) -> $BFDB
-	ld	a,$be
-	cp	a,d
-	jr.	nc,.no_end
-	ld	a,$da
-	cp	a,e
-	jr.	nc,.no_end
-
-	;--- manual end to the sample
-	dec	de
-	dec	de
-	ld	a,$ff
-	ld	(de),a
-	inc	de
-	ld	(de),a
-	inc	de
-	xor	a
-	ld	(de),a
-	ld	(de),a
-	inc	de
-	ld	(de),a
-	inc	de
-
-	jr.	.end
-	
-
-.no_end:
-	inc	ix				; a frame is next
-	ld	hl,32	
-	call	read_file
-	call	nz,catch_diskerror	
-	jr.	.read_frame
-
-
-	;--- read the loop offset
-.read_end:
-	;--- Get pointer loop addres
-	ld	b,$80		
-	ld	a,(sample_current)
-[3]	add	a		; times 8
-	add	4		; move pointer to len  (skip base tone, start address)
-	ld	c,a
-	;--- store the length
-	ld	a,ixl
-	ld	(bc),a
-	inc	bc
-	ld	a,ixh
-	ld	(bc),a
-
-	;-- work around ????
-	inc	de
-.end:
-	;-- Store the new pointer to free RAM
-	ld	(sample_end),de
-
-
-	call	close_file
-	;--- restore set_patternpage
-	call	set_songpage_safe
-	call	set_hook
-	ret
-
-
-;===========================================================
-; --- open_pakfile
+; Loads one SCCVoice sample set for a song: sample_table (metadata)
+; and sample_names (display names) go straight into plain RAM, and the
+; ADPCM sample data goes into the reserved sample window (page 2,
+; SCCV_BLOCK_BASE = 0x8000-0xBFFF, 16KB = SCCV_NUM_BLOCKS x
+; SCCV_BLOCK_SIZE -- see set_samplepage in mapper.asm and the field
+; layout comment in variablesSCC.asm). See
+; SCCVoice_sample_playback_reference.md (archived: C:\msx\_archief) for the
+; RAM-side data model.
 ;
-; Open a pak file. In hihgest segment
-; Data is loaded into the current song
+; NOTE: that reference only specifies the RAM layout, not an on-disk
+; file format -- the layout below is this loader's own design (table,
+; then names, then the ADPCM blocks back-to-back in BLOCK order) and
+; should be checked against whatever the PC toolchain actually
+; exports; adjust the read sizes/order below if it differs:
+;   0x0000  MAX_SAMPLES*16 bytes   sample_table
+;   ...     MAX_SAMPLES*8 bytes    sample_names
+;   ...     SCCV_NUM_BLOCKS*SCCV_BLOCK_SIZE bytes   ADPCM block data
+;
+; HL needs to point to the filename (same convention as the other
+; open_*file routines).
 ;===========================================================
-open_pakfile:
-	call	reset_hook
-	ld	(_catch_stackpointer),sp
-	ld	a,00000001b		; NO write
-	call	open_file
-	
-	;--- Check for errors
-	and	a
-	call	nz,catch_diskerror
-	
-	ld	a,b
-	ld	(disk_handle),a
-	
-	;--- Set the highest segment
-	call	set_samplepage
+;open_pakfile:
+;	call	reset_hook
+;	ld	(_catch_stackpointer),sp
+;	ld	a,00000001b		; NO write
+;	call	open_file
 ;
+;	;--- Check for errors
+;	and	a
+;	call	nz,catch_diskerror
 ;
-;	;--- Read type
-	ld	de,$8000
-1:	ld	hl,1*1024
-	call	read_file
-	call	nz,catch_diskerror
-	jr.	1b	
-	;catch error here
+;	ld	a,b
+;	ld	(disk_handle),a
+;
+;	ld	de,sample_count
+;	ld	hl,1		
+;	call	read_file
+;	call	nz,catch_diskerror
+;
+;	ld	a,(sample_count)
+;	and	a
+;	jp	z,.read_samples
+;	ld	de,8
+;	ld	hl,0
+;99:	
+;	add 	hl,de
+;	dec	a
+;	jp	nz,99b
+;
+;	ld	de,sample_names
+;	call	read_file
+;	call	nz,catch_diskerror
+;
+;	;--- get the number of data blocks to read
+;	ld 	de,buffer
+;	ld	hl,1
+;	call	read_file
+;	call	nz,catch_diskerror	
+;
+;.read_samples:
+;	;--- ADPCM block data: map the reserved sample window in, then
+;	;--- read SCCV_NUM_BLOCKS x SCCV_BLOCK_SIZE (2x8KB = 16KB) bytes
+;	;--- in 2KB chunks (read_file's DOS transfer buffer tops out at
+;	;--- 2048 bytes). read_file doesn't advance its own dest pointer,
+;	;--- so track it here between chunks.
+;	call	set_samplepage
+;
+;	;-- each block is 4 reads of 2024 bytes
+;	ld	a,(buffer)
+;	add	a	
+;	add	a	
+;
+;	ld	de,SCCV_BLOCK_BASE
+;	ld	b,a			; (SCCV_NUM_BLOCKS*SCCV_BLOCK_SIZE)/2048 = 8
+;.read_loop:
+;	push	bc
+;	ld	hl,2048
+;	call	read_file
+;	pop	bc
+;	call	nz,catch_diskerror
+;	djnz	.read_loop
+;
+;.end:
+;	call	close_file
+;
+;	;--- restore set_patternpage
+;	call	set_songpage_safe
+;	call	set_hook
+;	ret
+;ENDIF
 
-	call	close_file
-	
-	call	set_hook
-	ret
-ENDIF
 ;===========================================================
 ; --- open_masfile
 ;
@@ -2465,16 +2087,19 @@ catch_diskerror:
 	
 ;	push	af
 	
-	call	window	
-
-;	ld	c,_CLOSE
-;	ld	a,(disk_handle)
-;	ld	b,a
-;	call	DOS
-
+	call	window				; (turns the hook on again)
 
 	ld	sp,(_catch_stackpointer)
-	
+
+	;--- close the file if one is still open
+	ld	a,(disk_handle)
+	inc	a
+	jr	z,0f				; 0xFF: no file open
+	call	reset_hook
+	call	close_file			; errors ignored
+	call	set_hook
+0:
+
 	;--- restore set_patternpage
 	call	set_songpage_safe
 

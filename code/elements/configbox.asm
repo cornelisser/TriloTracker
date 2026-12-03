@@ -1462,18 +1462,24 @@ pk_config_scc_END:
 	
 	cp	d
 	jr.	nz,99f		;-- check if we are NOT back at found slot
-	
-	or	0x80
-	ld	(SCC_slot),a	
+
+	ld	a,(SCC_slot_found)	; back at the found slot: use its exact slot code
+	ld	(SCC_slot),a
 	ld	a,255
 	ld	(_CONFIG_SLOT),a
-	jr.	update_configbox		
-	
-99:	
+IFDEF TTVOICE
+	call	sccv_read_header	; samples of the cartridge in this slot
+ENDIF
+	jr.	update_configbox
+
+99:
 	or	0x80
 	ld	(SCC_slot),a
 	ld	(_CONFIG_SLOT),a
-	jr.	update_configbox	
+IFDEF TTVOICE
+	call	sccv_read_header	; another slot: no samples
+ENDIF
+	jr.	update_configbox
 ELSE
 pk_config_chan_setup:
 	ld	a,(replay_chan_setup)
@@ -1688,8 +1694,48 @@ ELSE
 	ld	h,(hl)
 	ld	l,a
 
+IFDEF FM_LINEAR_PITCH
+	;--- linear FM pitch: H = block + 1, L = F-num - 256 (each note kept in the F-num band 256-511); all 8
+	;--- octaves from the chosen period table
+	ld	c,0				; C = block
+.loopfm:					; loop over the 8 octaves (C = block)
+	ld	b,12				; notes
+.loopfmsub:					; loop over the 12 notes of the octave
+	ld	a,(hl)			; F-num low
+	inc	hl
+	bit	0,(hl)			; F-num bit 8
+	inc	hl
+	jr.	nz,.fnumHigh
+	add	a,a				; F-num < 256: L = 2 * F-num - 256, one block lower (H = block)
+	ld	(de),a
+	inc	de
+	ld	a,c
+	jr.	.storeHigh
+.fnumHigh:					; F-num 256-511: L = F-num - 256, H = block + 1
+	ld	(de),a
+	inc	de
+	ld	a,c
+	inc	a
+.storeHigh:					; A = H
+	ld	(de),a
+	inc	de
+	djnz	.loopfmsub
+
+	;-- back to start note values
+	ld	a,l
+	sub	24
+	ld	l,a
+	jr.	nc,99f
+	dec	h
+99:
+	;-- next octave
+	inc	c
+	ld	a,c
+	cp	8
+	jr.	nz,.loopfm
+ELSE
 	ld	c,0		; octave
-.loopfm:	
+.loopfm:
 	ld	b,12		; notes
 .loopfmsub:
 	ld	a,(hl)
@@ -1715,7 +1761,8 @@ ELSE
 	add	c
 	ld	c,a
 	cp	12
-	jr.	nz,.loopfm	
+	jr.	nz,.loopfm
+ENDIF
 
 
 ENDIF

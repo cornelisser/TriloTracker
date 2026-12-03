@@ -319,7 +319,7 @@ _es_erase_single_value:
 	jr.	z,_essv_low
 	cp	4			
 	jr.	z,_essv_high	; par x
-	jr.	_essv_high		; par y
+	jr.	_essv_low		; par y
 	
 	
 _essv_low:

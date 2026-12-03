@@ -34,7 +34,11 @@ replay_morph_speed		db 0
 replay_morph_counter		db 0			; counter till end morph
 replay_morph_buffer		ds 64,0		; interleaved buffer with morphed waveform and morph delta values
 replay_morph_waveform		db 0 			; waveform we are morphin to.
+replay_morph_flags		dw 0 			; point to the address of the channels FLAGS that initiated the morph (for morph type 2)
+;replay_morph_chorus		db 0			; increasement value for chorus effect
+;replay_morph_frac			db 0			; fraction for chorus speed
 replay_arp_speed			db 0			; counter for arp speed
+
 
 replay_period:			db	0			; Pitch table for playback
 
@@ -43,14 +47,38 @@ replay_period:			db	0			; Pitch table for playback
 envelope_ratiotype		db	0 
 envelope_ratio			db	0 
 envelope_correction		dw	0 
-envelope_period			dw	0 
+;envelope_period			dw	0 
 
+IFDEF	TTVOICE
+;--- SCCVoice (see sccv_update). Requests are set by the effects (C4y-CBy) and by
+;--- sccv_note_check (instruments), and handled in scc_route.
+sccv_saved_vol		ds SCCV_CHANNELS,0	; PSG A-C, SCC A-E volumes before sccv_capture muted the sample channels
+sccv_note_offset		ds MAX_SAMPLES,0		; NOTE_OFFSET of each sample (sccv_read_header)
+sccv_override		ds SCCV_OVERRIDE_LEN,0	; STEP, PRED_L, PRED_H of the sample being started
+sccv_record			ds SCCV_REC_SIZE,0	; record of sample_current (sample box), sccv_read_record
+sccv_mode			db SCCV_SCCPLUS_MODE	; mode register value: SCC+ mode, + RAM window for a loaded .PAK
 
-;replay_sample_num		db 0 			; Current sample deeing played 
-;replay_sample_active		db 0			; 0 = inactive, 1 update, -1 init
-;replay_sample_waveoffset	db 0			; Offset for the waveform beeing used.
-;replay_sample_period		dw 0			; Pointer to the period data
-;replay_sample_data		dw 0			; Pointer to the waveform data
+;--- voice state, one per voice (SV_* offsets, see sccvoice.asm)
+sccv_voice_a:
+				db 0,0,0				; SV_ACTIVE, SV_LAST, SV_FORMAT
+				dw 0,0,0				; SV_POS, SV_END, SV_REPEAT
+				db SCCV_HEADER_BANK, SCCV_PAGE5_SCCPLUS	; SV_BANK_LO, SV_BANK_HI
+				db SCCV_BASE_A,0			; SV_BASE, SV_CTRL_ON
+				db SCCV_REQ_NONE,0		; SV_REQUEST, SV_ONESHOT
+				dw 0,0				; SV_OWNER, SV_PITCH
+				db 0,SCCV_VOLUME_MAX,SCCV_RATE_DEFAULT	; SV_VOLUME, SV_FX_VOLUME, SV_FX_RATE
+				db "A"				; SV_MARK
+sccv_voice_b:
+				db 0,0,0
+				dw 0,0,0
+				db SCCV_HEADER_BANK, SCCV_PAGE5_SCCPLUS
+				db SCCV_BASE_B,0
+				db SCCV_REQ_NONE,0
+				dw 0,0
+				db 0,SCCV_VOLUME_MAX,SCCV_RATE_DEFAULT
+				db "B"
+ENDIF
+
 
 TRACK_Instrument		equ 0	
 TRACK_Waveform		equ 1
@@ -266,6 +294,7 @@ SCC_regVOLD 	db	0	; Chan D volume
 SCC_regVOLE  	db	0	; Chan E volume
 SCC_regMIXER 	db	0	; x3f	; Mixer control (1 = off, 0 = on)
 
+
 _WAVESSCC: 			ds	32*MAX_WAVEFORM
 
 _AUDITION_LINE:
@@ -354,6 +383,7 @@ replay_init:
 replay_stop:
 	xor	a
 	ld	(replay_mode),a	
+
 	
 	;--- Silence the SCC chip
 	ld	(SCC_regMIXER),a
@@ -374,6 +404,9 @@ replay_stop:
 	and	$0f
 	ld	(AY_regVOLC),a
 
+IFDEF TTVOICE
+	call	sccv_stop_all		; stop both voices in this replay_route
+ENDIF
       call  replay_route
       ei                      ;--- As replay_route does slot select. 
 	ret	

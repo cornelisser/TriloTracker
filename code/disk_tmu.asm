@@ -145,78 +145,25 @@ delete_tmufile:
 ;===========================================================
 ; --- create_tmufile
 ;
-; creat a tmufile. HL needs to point to the file
-; Original file is backed up if the file existed.
+; Save the song under a name from the file dialog. HL needs to
+; point to the file. Asks before an existing file is overwritten.
 ;===========================================================	
 create_tmufile:
-	call	reset_hook
-	ld	(_catch_stackpointer),sp
-	push	hl			; save hl for overwrite handling
-	ld	a,00000000b
-	ld	b,10000000b		; create new flag (no overwrite)
-	call	create_file
-	pop	hl			; restore hl for overwrite retry
-
-	;--- need to catch overwrite? error.
-	and	a
-	jr.	z,_create_tmu_continue	; continue if there are no errors
-	;--- check for "File alread exists ("_FILEX" 0xCB)
-	cp	0xCB
-	jr.	z,_ctf_overwrite
-	
-	;--- general error display
-	call	catch_diskerror 		; display the error
-	call	set_hook
-	ret
-	
-;-- Handles the overwrite option
-_ctf_overwrite:
-	push	hl				; save the pointer to the filename
-	call	window
-	pop	hl				; restore the  pointer to the filename
-
-	cp	"Y"
-	jr.	z,0f
-	cp	"y"
-	jr.	nz,1f		; nope stop
-0:	
-	;--- start overwriting
-	call	reset_hook
-	jr.	save_tmufile		; if result is '0' (YES overwrite the file)
-1:
-	call	set_hook			; The result is "NO"
-	ret
-	
+	ld	de,save_tmufile
+	jr.	create_safe
 
 
 ;===========================================================
 ; --- save_tmufile
 ;
-; save a tmufile. HL needs to point to the file
-; Original file is backed up
-;===========================================================	
+; Save the song. HL needs to point to the file.
+; save_safe writes it via a temp file, so a failed save leaves
+; the original file as it was.
+;===========================================================
 save_tmufile:
-	ld	(_catch_stackpointer),sp
-	call	reset_hook
-
-;	call	backup_tmufile
-;	and	a
-;	call	nz,catch_diskerror	
-
-	ld	a,00000000b
-	ld	b,00000000b		; required attributes. 0=overwrite
-	call	create_file
-
-	;--- Check for errors
-	; if error then restore backup
-	and	a
-	call	nz,catch_diskerror
-	
-_create_tmu_continue:
-	ld	a,b
-	ld	(disk_handle),a
-
-	call	set_songpage
+	ld	de,_save_tmufile_data
+	jr.	save_safe
+_save_tmufile_data:			; write the song to (disk_handle)
 	
 	;--- Write header
 	ld	a,11				; Increased to 11 for extra bytes 
@@ -438,6 +385,12 @@ _save_tmufile_patloop:
 	; length == 0 so pattern was empty	
 	jr.	_save_tmufile_patskip	
 99:
+	;--- open_tmufile refuses a packed pattern above SONG_PATSIZE+2 bytes
+	ld	de,SONG_PATSIZE+3
+	and	a
+	sbc	hl,de
+	add	hl,de
+	jr.	nc,_stmu_toolarge
 ;	ex	de,hl
 	ld	(_tmp_len),hl		;--- Store the packed len
 	push	hl
@@ -472,11 +425,36 @@ _save_tmufile_patskip:
 	call	write_file
 	call	nz,catch_diskerror
 	
-	call	close_file
-	call	nz,catch_diskerror
-
-	call	set_hook
 	ret
+
+;--- A pattern packs to more bytes than open_tmufile accepts: say which
+;    one and stop the save (save_safe keeps the original file).
+_stmu_toolarge:
+	ld	a,(_tmp_pat)
+	ld	de,_stmu_win_patnr
+	call	draw_decimal_3
+	ld	hl,_STMU_WIN_TOOLARGE
+	call	window_custom
+	ld	sp,(_catch_stackpointer)
+	ret					; -> _ss_failed: the temp file is deleted
+
+_STMU_WIN_TOOLARGE:
+	;-- box
+	dw	(80*12)+20		; HL = position in PNT (relative)
+	dw	0x2808		; D = width; E = height
+	;-- color
+	dw	0x140c		; H = x pos	; L = y pos
+	dw	0x2808		; D = width ; E = height
+	;-- text
+	dw	(80*12)+22
+	db	"[TT ERROR]",0,0
+	db	"Pattern "
+_stmu_win_patnr:
+	db	"000 is too full to save.",0
+	db	"The file on disk is not changed.",0,0,0
+	db	"Press any key to continue",0,255
+	db	255
+	db	_OPTION_CLOSE
 
 _tmp_pat:	db	0
 _tmp_len:	dw	0
@@ -605,6 +583,9 @@ ENDIF
 	ld	hl,1
 	call	read_file
 	jr.	nz,catch_diskerror
+	ld	a,(song_order_len)
+	cp	SONG_SEQSIZE+1
+	jr.	nc,_otmu_badlength		; more than fits in song_order
 
 	ld	a,(song_version)
 	and	$0f
@@ -625,9 +606,14 @@ _otf_oloop:
 	ld	a,(de)
 	inc	de
 	cp	255
-	jr.	nz,_otf_oloop	
-	jr.	2f
-1:			
+	jr.	z,2f
+	ld	hl,song_order+SONG_SEQSIZE
+	and	a
+	sbc	hl,de
+	jr.	nz,_otf_oloop			; until song_order is full
+	ld	a,WIN_FILE_CORRUPT
+	jr.	catch_diskerror
+1:
 	;--- Read order data VERSION 4+
 	ld	de,song_order	
 	ld	a,(song_order_len)
@@ -656,6 +642,8 @@ _otmu_samploop:
 	dec	de
 	ld	a,(de)			; get the sample length	
 	inc	de
+	cp	INSTRUMENT_LEN+1
+	jr.	nc,_otmu_badlength		; more lines than fit in the macro
 	
 	ld	b,a
 	xor	a
@@ -822,6 +810,8 @@ _otmu_drumloop:
 	dec	de
 	ld	a,(de)			; get the sample length	
 	inc	de				; skip to the type (not needed anymore)
+	cp	((DRUMMACRO_SIZE-2)/4)+1
+	jr.	nc,_otmu_badlength		; more lines than fit in the macro
 	ld	b,a
 	xor	a
 
@@ -904,6 +894,8 @@ _otmu_drumloop_NEW:
 	dec	de
 	ld	a,(de)				; get the sample length	
 	inc	de
+	cp	((DRUMMACRO_SIZE-1)/7)+1
+	jr.	nc,_otmu_badlength		; more lines than fit in the macro
 	ld	b,a
 	xor	a
 
@@ -1011,7 +1003,7 @@ _open_tmufile_compressed:
 
 	ld	a,WIN_FILE_CORRUPT
 	call	window
-	ret
+	jr.	_open_tmufile_end		; close the file (song stays as loaded so far)
 
 	;--- test low bytes if high bytes are equal
 88:	ld	a,e
@@ -1020,6 +1012,7 @@ _open_tmufile_compressed:
 99:	
 	ld	de,pat_buffer
 	call	read_file
+	jr.	nz,catch_diskerror
 
 	;--- decompress the data
 	ld	a,(song_pattern)
@@ -1050,6 +1043,16 @@ ENDIF
 	ret
 
 
+
+
+;--- a length byte in the file is too large: the file is corrupt.
+; DE = the byte after it. Make it 1 (safe), show the error, stop.
+_otmu_badlength:
+	dec	de
+	ld	a,1
+	ld	(de),a
+	ld	a,WIN_FILE_CORRUPT
+	jr.	catch_diskerror
 
 
 _translate_macros_correct_basevol:

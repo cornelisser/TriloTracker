@@ -570,6 +570,22 @@ _ups_sub:
 		
 	ld	de,_LABEL_SAMPLETEXT2+16
 	ld	a,(instrument_waveform)
+IFDEF TTVOICE
+	ld	c,_ARROWLEFT
+	cp	SCCV_WAVE_SAMPLE
+	jr.	c,99f				; SCC waveform: arrow, 00-1F
+	ld	c,"A"
+	bit	SCCV_WAVE_B_BIT,a
+	jr.	z,98f
+	ld	c,"B"
+98:
+	and	SCCV_WAVE_INDEX		; sample instrument: Axx / Bxx
+99:
+	ex	af,af'
+	ld	a,c
+	ld	(_LABEL_SAMPLETEXT2+15),a	; left arrow or S
+	ex	af,af'
+ENDIF
 	call	draw_hex2		
 	
 	ld	de,_LABEL_SAMPLETEXT2+16+22
@@ -1808,7 +1824,11 @@ process_key_macrobox_waveform:
 	jr.	nz,0f
 	;--- sample nr up
 		ld	a,c
-		cp	32
+IFDEF TTVOICE
+		cp	SCCV_WAVE_END-1		; waveforms, then samples (A00-A1F, B00-B1F)
+ELSE
+		cp	MAX_WAVEFORM-1
+ENDIF
 		ret	nc
 		inc	a
 		ld	(hl),a

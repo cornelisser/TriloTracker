@@ -314,7 +314,22 @@ draw_hex2:
 	ret
 	
 	
-
+IFDEF TTVOICE
+;--------------------------------------------
+; draw_hex4
+; Draws a 16-bit value as 4 hex digits (high byte first).
+; in: HL = value, DE = destination text pointer
+; Clobbers: AF, HL, DE
+;--------------------------------------------
+draw_hex4:
+	push	hl
+	ld	a,h
+	call	draw_hex2
+	pop	hl
+	ld	a,l
+	call	draw_hex2
+	ret
+ENDIF
 
 ; ==========================================================	
 ; --- conv_decimal

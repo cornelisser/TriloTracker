@@ -110,12 +110,12 @@ _LABEL_DISKNEW:
 _LABEL_DISKSONG:
 	db	"Load Song",0
 	db	"Save Song",0
-	db	"Load Backup",0
-IFDEF TTSCC
-	db	"Load Pak",0
+IFDEF TTVOICE
+	db	"Load PAK",0			; a .PAK into the sample RAM
 ELSE
-	db	"Delete Song",0
+	db	"Load Backup",0
 ENDIF
+	db	"Delete Song",0
 ;_LABEL_DISKIMP:
 ;	db	"Import FastTracker2",0
 ;	db	"Import MB1.4",0
@@ -759,6 +759,16 @@ _fd_drive_check:
 	call	update_filedialog	
 	jr.	update_filedailog_fileselection
 		
+IFDEF TTVOICE
+3:	;--- 3 = load a .PAK into the sample RAM
+	call	sccv_ram_detect
+	ld	de,_FILMES_noram
+	jr.	nc,message_filedialog		; no sample RAM: say so and stay in the menu
+	ld	a,4
+	ld	(editsubmode),a
+	call	reset_cursor_filedialog
+	ld	de,_PAK_WILDCARD
+ELSE
 3:	;--- 3 = load backup	
 	ld	a,1
 	ld	(editsubmode),a	
@@ -766,6 +776,7 @@ _fd_drive_check:
 	
 	;	; fill buffer with information
 	ld	de,_TM_WILDCARD
+ENDIF
 	call	set_wildcard
 	ld	de,_FILMES_retrieve
 	call	message_filedialog
@@ -786,24 +797,6 @@ _fd_drive_check:
 	ld	(editsubmode),a	
 	call	reset_cursor_filedialog
 	
-IFDEF	TTSCC
-	;	; fill buffer with information
-	ld	de,_PAK_WILDCARD
-	call	set_wildcard
-	ld	de,_FILMES_retrieve
-	call	message_filedialog
-	xor	a
-	ld	(window_shown),a
-	call	get_dir
-	ld	a,(window_shown)
-	and	a
-		call	nz,restore_filedialog
-	ld	de,_FILMES_select_delete
-	call	message_filedialog
-	
-	call	update_filedialog	
-	jr.	update_filedailog_fileselection
-ELSE
 	;	; fill buffer with information
 	ld	de,_DEL_WILDCARD
 	call	set_wildcard
@@ -820,7 +813,6 @@ ELSE
 	
 	call	update_filedialog	
 	jr.	update_filedailog_fileselection
-ENDIF
 
 ;5:	;--- 5 = import xm
 ;	ld	a,4
@@ -873,8 +865,11 @@ ENDIF
 ;	jr.	update_filedailog_fileselection
 
 	; return to dos
-8:	
+8:
 	call	reset_hook
+IFDEF TTSCC
+	call	scc_exit			; SCC silent, SCC+ back in SCC mode
+ENDIF
 	ld	a,(prim_slot)
 	ld	h,$80
 	call	enaslt
@@ -1060,6 +1055,10 @@ _pfd_eloop:
 	jr.	z,_pfd_SAVE
 	dec	a
 	jr.	z,_pfd_DELETE
+IFDEF TTVOICE
+	dec	a
+	jr.	z,_pfd_LOADPAK
+ENDIF
 ;	dec	a
 ;	jr.	z,_pfd_IMPORTXM
 ;	dec	a
@@ -1177,13 +1176,22 @@ _pfd_SAVE:
 ;
 
 	
-_pfd_DELETE:
-IFDEF TTSCC
-	call	open_pakfile
-	call	set_songpage
-
+IFDEF TTVOICE
+_pfd_LOADPAK:	;--- LOAD A .PAK into the sample RAM
+	xor	a
+	ld	(window_shown),a
+	push	hl
+	ld	de,_FILMES_loading
+	call	message_filedialog
+	pop	hl
+	call	open_pakfile		; hl needs to point to the filename
+	ld	a,(window_shown)
+	and	a
+	jr.	nz,restore_filedialog
 	jr.	restore_patterneditor
-ELSE
+ENDIF
+
+_pfd_DELETE:
 	ld	de,_FILMES_deleting
 	call	message_filedialog
 	call	delete_tmufile		; hl points to filename
@@ -1191,7 +1199,6 @@ ELSE
 	call	set_songpage
 
 	jr.	restore_patterneditor
-ENDIF
 
 _pfd_sf_DIR:
 	call	open_directory

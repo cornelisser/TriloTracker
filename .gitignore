@@ -229,3 +229,7 @@ data/voltable_FM.bin.old
 debug file/errrrrrr.tmu
 
 Mijn InSite - InSite-Mansystems.url
+
+# Python caches
+__pycache__/
+*.pyc

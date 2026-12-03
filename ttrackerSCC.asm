@@ -92,8 +92,11 @@ SCC_find:	; locate available SCC
 	ld	a,(SCC_slot_found)
 
 99:
-	ld	(SCC_slot),a	
-	
+	ld	(SCC_slot),a
+IFDEF TTVOICE
+	call	sccv_read_header		; sample count, names and layout from the cartridge
+ENDIF
+
 	; --- main loop
 	;call	set_hook
 	
@@ -125,6 +128,9 @@ _LABEL_PATTERNHEADER_END:
 	include 	".\code\elements\filedialogRAM.asm"
 	include 	".\code\elements\sccwavebox.asm"
 	include 	".\code\sound\sccdetect.asm"
+IFDEF TTVOICE
+	include 	".\code\sound\sccvoice.asm"
+ENDIF
 	include 	".\code\elements\keyjazz.asm"
 	include	".\code\elements\instrumentbox.asm"
 	include	".\code\elements\vu.asm"
@@ -186,20 +192,17 @@ SWAP_REPLAY:
 	include ".\code\replayerSCC.asm" ;replayer.asm"
 SWAP_REPLAY_END:	
 	
-	; Sample editor
+	; Sample editor (gone: the PAK tool edits samples; kept empty, the block numbers stay)
 	; --------------------------------------------------
 	org	SWAP_ELEMENTSTART
 SWAP_SAMPLE:
-	include ".\code\elements\sampleeditor.asm"
-	include ".\code\elements\samplebox.asm"
-SWAP_SAMPLE_END:		
+SWAP_SAMPLE_END:
 
-	; XM importer swappable code block
+	; Sample file dialog swappable code block (gone: Load PAK is in the song file dialog)
 	; --------------------------------------------------
 	org	SWAP_RAMSTART
-SWAP_SAMFILE:	
-	include	".\code\elements\filesamdialog.asm"
-SWAP_SAMFILE_END:	
+SWAP_SAMFILE:
+SWAP_SAMFILE_END:
 	
 
 	; XM importer swappable code block
@@ -238,6 +241,9 @@ SWAP_FILE:
 	include	".\code\disk_tmu.asm"
 	include 	".\code\compression2.asm"
 	include	".\code\elements\trackbox.asm"
+IFDEF TTVOICE
+	include	".\code\elements\filepak.asm"	; Load PAK: a .PAK into the sample RAM
+ENDIF
 SWAP_TRACK_END:
 SWAP_FILE_END:
  

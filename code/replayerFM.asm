@@ -2432,6 +2432,22 @@ replay_process_drum_tone:
 	jr.	nc,99f
 	inc	d
 99:
+IFDEF FM_LINEAR_PITCH
+	;--- the drum tone is kept as register value (as before): convert the table value
+	push	hl
+	ex	de,hl
+	ld	e,(hl)
+	inc	hl
+	ld	d,(hl)
+	ex	de,hl				; HL = linear pitch of the note
+	call	fm_linear_to_reg
+	ex	de,hl				; DE = register value
+	pop	hl
+	ld	(hl),e
+	inc	hl
+	ld	(hl),d
+	ret				; end
+ENDIF
 	ld	a,(de)
 	ld	(hl),a
 	inc	hl
@@ -3027,8 +3043,40 @@ _pcAY_noNoteActive:
 	xor	a
 	ld	(FM_regVOLF),a
 	ret
-	
-pcAY_FMinstr:	
+
+IFDEF FM_LINEAR_PITCH
+;===========================================================
+; --- fm_linear_to_reg
+; HL = linear FM pitch (H = block + 1, L = F-num - 256) -> HL = the values of register 2x / 1x (block,
+; F-num bit 8, F-num low; no key bits). H = 0 is block -1: block 0, F-num 128 + L / 2. Above block 7 the
+; tone stays at F-num 511 in block 7, below H = 0 at F-num 128 in block 0. Changes A.
+;===========================================================
+fm_linear_to_reg:
+	ld	a,h
+	dec	a				; A = block
+	cp	8
+	jr.	nc,.edge			; block -1, above block 7 or below the range
+	add	a,a
+	inc	a				; block * 2 + F-num bit 8
+	ld	h,a
+	ret
+.edge:					; H = 0: block -1, else outside the range
+	inc	a
+	jr.	nz,.outside
+	srl	l				; block 0, F-num 128 + L / 2 (H = 0 already)
+	set	7,l
+	ret
+.outside:					; above block 7 (H < 0x80) or below H = 0 (H >= 0x80)
+	cp	0x80
+	jr.	nc,.bottom
+	ld	hl,0x0fff			; F-num 511, block 7
+	ret
+.bottom:					; F-num 128, block 0
+	ld	hl,0x0080
+	ret
+ENDIF
+
+pcAY_FMinstr:
 ;	ex	de,hl				; store macro deviation	in [DE]
 
 	ex	af,af'			;' get note	offset
@@ -3053,6 +3101,19 @@ pcAY_FMinstr:
 	ld	d,(ix+CHIP_cmd_ToneSlideAdd+1)
 	add	hl,de
 
+IFDEF FM_LINEAR_PITCH
+	;---- linear FM pitch: HL = block + 1 / F-num - 256 -> the register values; slides run over the octaves
+	ld	a,h
+	dec	a				; A = block
+	cp	8
+	jr.	c,.inRange
+	call	fm_linear_to_reg		; block -1 or outside the range (rare)
+	jr.	_wrap_skip
+.inRange:					; block 0-7
+	add	a,a
+	inc	a				; block * 2 + F-num bit 8
+	ld	h,a
+ELSE
 	;---- FM PAC octave wrapper to enable slides over multiple octaves.
 	; [DE] still contains the note freq value!!!
 	bit	0,h				; is value $1xx or $0xx
@@ -3124,8 +3185,9 @@ wrap_lowcheck:
 	add	hl,de
 	ld	(ix+CHIP_cmd_ToneSlideAdd+1),h
 	ld	(ix+CHIP_cmd_ToneSlideAdd),l
-	
+
 	pop hl
+ENDIF
 _wrap_skip:
 
 	; replace the last pushed value on stack

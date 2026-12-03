@@ -153,17 +153,11 @@ processkey_patterneditor:
 		call	swap_loadelementblock
 		jr.	init_macroeditor
 		;jr.	processkey_patterneditor_END
-
-IFDEF TTSCC		
-0:	;--- F3
+		
+IFDEF TTSCC
+0:	;--- F3: nothing (TTSCC and TTVoice have no drum macro editor)
 	dec	a
 	jr.	nz,0f
-		; TODO disabled for now
-;		ld	a,1
-;		call	swap_loadelementblock
-;		call	set_font_backup
-;		jr.	init_sampleeditor
-	
 ELSE
 0:	;--- F3 Drum macro editor
 	dec	a

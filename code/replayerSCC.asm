@@ -24,7 +24,7 @@ CHIP_Vibrato_sine:
       db 	$00,$01,$02,$03,$05,$08,$0B,$0E,$11,$15,$19,$1D,$21,$26,$2B,$2F,$2F,$2B,$26,$21,$1D,$19,$15,$11,$0E,$0B,$08,$05,$03,$02,$01,$00		      ; depth 	B
       db 	$01,$01,$03,$05,$07,$0B,$0E,$12,$17,$1C,$21,$27,$2D,$33,$39,$3F,$3F,$39,$33,$2D,$27,$21,$1C,$17,$12,$0E,$0B,$07,$05,$03,$01,$01		      ; depth 	C
 
-			
+
 ;--- Replay	music stepped
 replay_mode5:
 	;--- The speed timer
@@ -226,6 +226,9 @@ replay_decodedata:
 
 	;--- store the pointer
 	ld	(replay_patpointer),bc
+IFDEF TTVOICE
+	call	sccv_note_check		; sample instruments -> voice A
+ENDIF
 	
 
 		
@@ -405,7 +408,11 @@ replay_init_cont:
 	ld	(replay_mode),a	
 	ld	(replay_morph_active),a
 	ld	(replay_morph_waveform),a
-	
+IFDEF TTVOICE
+	push	af
+	call	sccv_stop_all		; stop both voices
+	pop	af
+ENDIF	
 	;--- Erase channel data	in RAM
 ;	xor	a
 	ld	bc,(TRACK_REC_SIZE*8)-1
@@ -417,7 +424,12 @@ replay_init_cont:
 ;	;--- Set vibrato table
 ;	ld	hl,TRACK_Vibrato_sine
 ;	ld	(replay_vib_table),hl
-	
+	;--- Set the default period	
+	ld	hl,$1a0
+	ld	(AY_regEnvL),hl
+;	ld	(envelope_period),hl 
+
+
 	;--- Set the tone table base
 	ld	hl,TRACK_ToneTable
 	ld	(replay_Tonetable),hl
@@ -431,12 +443,13 @@ replay_init_cont:
 	ld	(AY_regVOLA),a
 	ld	(AY_regVOLB),a	
 	ld	(AY_regVOLC),a
-		
+			
 	;--- Init the SCC	(waveforms too)
 	ld	a,(SCC_slot)
+	cp	255					; no SCC -> no slot switch
 	ld	h,0x80
-	call enaslt
-	
+	call nz,enaslt
+
 	ld	a,255
 	ld	(TRACK_Chan4+TRACK_Waveform),a
 	ld	(TRACK_Chan5+TRACK_Waveform),a
@@ -448,10 +461,12 @@ replay_init_cont:
 	ld	(TRACK_Chan5+TRACK_Flags),a
 	ld	(TRACK_Chan6+TRACK_Flags),a	
 	ld	(TRACK_Chan7+TRACK_Flags),a	
-	ld	(TRACK_Chan8+TRACK_Flags),a	
-	
-	call 	scc_reg_update
-	
+	ld	(TRACK_Chan8+TRACK_Flags),a
+
+	ld	a,(SCC_slot)
+	inc	a					; no SCC -> no register update
+	call 	nz,scc_reg_update
+
 	ld	a,(mapper_slot)				; Recuperamos el slot
 	ld	h,0x80
 	call 	enaslt
@@ -765,7 +780,7 @@ noCMDchange:
 ;===================
 _dc_restNote:	
 	res	1,(ix+TRACK_Flags)	; set	note bit to	0
-	res	4,(ix+TRACK_Flags)	; reset morph slave mode
+;	res	4,(ix+TRACK_Flags)	; reset morph slave mode
 
 	ld	a,(replay_previous_note)
 	ld	(ix+TRACK_Note),a
@@ -1007,10 +1022,6 @@ _CHIPcmd4_vibrato:
 	ret
 	
 	
-
-	
-	
-
 	; in:	[A] contains the paramvalue
 	; 
 	; ! do not change	[BC] this is the data pointer
@@ -1019,7 +1030,7 @@ _CHIPcmd4_vibrato:
 	; multiplier value (00-ff)
 _CHIPcmd8_env_low:
 	ld	(AY_regEnvL),a
-	ld	(envelope_period),a 
+;	ld	(envelope_period),a 
 	ret	
 
 	; in:	[A] contains the paramvalue
@@ -1030,7 +1041,7 @@ _CHIPcmd8_env_low:
 	; multiplier value (00-ff)
 _CHIPcmd9_env_high:
 	ld	(AY_regEnvH),a
-	ld	(envelope_period+1),a 
+;	ld	(envelope_period+1),a 
 	ret	
 
 	
@@ -1151,6 +1162,7 @@ _CHIPcmdA_volSlide_cont:
 ;  ret
 
 _CHIPcmdB_auto_envelope:
+	ret
 	cp	$e0
 	jr.	c,.correction
 	cp	$f0
@@ -1164,8 +1176,8 @@ _CHIPcmdB_auto_envelope:
 	and	$0f
 	ld	(envelope_ratiotype),a
 	ret	nz
-	ld	de,(envelope_period)
-	ld	(AY_regEnvL),de
+;	ld	de,(envelope_period)
+;	ld	(AY_regEnvL),de
 	ret
 
 .correction:
@@ -1414,79 +1426,73 @@ _CHIPcmdC_scc_morph:
 	cp	0xC0
 	jr.	z,.morph_slave
 
-; TODO Disabled samples for now.
-;	cp	0xa0
-;	jr.	z,.sample
+IFDEF TTVOICE
+	ld	hl,sccv_voice_a
+	cp	0x40
+	jr.	z,.sample_rate
+	cp	0x50
+	jr.	z,.sample_volume
+	cp	0x60
+	jr.	z,.sample
+	cp	0x70
+	jr.	z,.sample_hi
+	ld	hl,sccv_voice_b
+	cp	0x80
+	jr.	z,.sample_rate
+	cp	0x90
+	jr.	z,.sample_volume
+	cp	0xa0
+	jr.	z,.sample
+	cp	0xb0
+	jr.	z,.sample_hi
+ENDIF
 
 	cp	0xE0
 	jr.	z,.morph_type
 
 	cp	0xF0
-	jr.	nc,.morph_speed
+	jr.	z,.morph_speed
+
 	ret
 
-
-.sample:
-	; Store sample number * 4
+IFDEF TTVOICE
+.sample_rate:				; C4y / C8y: rate index y (a note of the period table) of voice A / B
+	ld	a,d
+	ld	de,SV_FX_RATE
+	jr.	.sampleSet
+.sample_volume:			; C5y / C9y: volume 0-15 of voice A / B
+	ld	a,d
+	ld	de,SV_FX_VOLUME
+.sampleSet:				; HL = voice, DE = field offset, A = parameter: field = y
+	and	0x0f
+	add	hl,de
+	ld	(hl),a
+	ret
+.sample_hi:				; C7y / CBy: start sample 16+y once on voice A / B
 	ld	a,d
 	and	0x0f
-[2]	add	a						; Times 4 as sample pointer table record is 8 bytes
-
-
-	;--- store this data as it is changed by set_patternpage
-	push	bc
-	ex	af,af'
-
-	;--- Select sample data
-	call	set_samplepage
-
-	;--- pointer to the sample data init
-	ex	af,af'
-	ld	h,$80
-	ld	l,a
-
-	;--- store base tone
-	ld	a,(hl)
-	ld	(ix+TRACK_cmd_4_depth),a
+	add	16
+	jr.	.sampleStart
+.sample:				; C6y / CAy: start sample y once on voice A / B
+	ld	a,d
+	and	0x0f
+.sampleStart:			; HL = voice, A = sample: request it as a one-shot without owner
+	ld	de,SV_REQUEST
+	add	hl,de
+	ld	(hl),a			; SV_REQUEST
 	inc	hl
-	ld	a,(hl)
-	ld	(ix+TRACK_cmd_4_depth+1),a
+	ld	(hl),1			; SV_ONESHOT
 	inc	hl
-
-	;--- store waveform pointer
-	ld	a,(hl)
-	ld	(ix+TRACK_cmd_2),a
+	ld	(hl),0
 	inc	hl
-	ld	a,(hl)
-	ld	(ix+TRACK_cmd_3),a
-;	inc	hl
+	ld	(hl),0			; SV_OWNER: none
+	ret
 
-	;--- reset tone offset
-	xor	a
-	ld	(ix+TRACK_cmd_ToneAdd),a
-	ld	(ix+TRACK_cmd_ToneAdd+1),a
-
-	;--- restore set_patternpage
-	call	set_patternpage_safe
-	pop	bc					; restore pointer
-
-	; Reset Morph/note trig/active
-;	res	_TRG_NOT,(ix+TRACK_Flags)
-	res	_ACT_MOR,(ix+TRACK_Flags)
-	set	_ACT_NOT,(ix+TRACK_Flags)
-	set   _TRG_CMD,(ix+TRACK_Flags)
-
-	ld	(ix+TRACK_Command),$1e
-	ld	a,iyh
-	ld	(ix+TRACK_Timer),a		; SCC waveform offset
-	
-	ret	
+ENDIF
 
 .morph_type:
 	ld	a,d
 	and	3
-	cp	3
-	ret	z
 	ld	(replay_morph_type),a
 	ret
 
@@ -1520,6 +1526,13 @@ _CHIPcmdC_scc_morph:
 	jr.	z,.morph_start
 
 .morph_chorus:
+	ld	a,ixl
+	add	7
+	ld	(replay_morph_flags),a
+	ld	a,0
+	adc	ixh
+	ld	(replay_morph_flags+1),a	
+
 	ld	a,255				; 255 triggers calc init
 	ld	(replay_morph_active),a		
 	set	4,(ix+TRACK_Flags)
@@ -1540,6 +1553,7 @@ _CHIPcmdC_scc_morph:
 	ld	b,32
 .chorus_loop:
 	ld	a,(hl)
+	sra	a
 	sra	a
 	ld	(de),a
 	inc	hl
@@ -2491,6 +2505,9 @@ _pcAY_cmd3_stop:
 	jr.	_pcAY_commandEND
 
 
+
+
+
 	;-- vibrato	
 _pcAY_cmd4:
 	ld	l,(ix+TRACK_cmd_4_depth)
@@ -2499,6 +2516,7 @@ _pcAY_cmd4:
 	;--- Get next step
 	ld	a,(IX+TRACK_Step)
 	add	(ix+TRACK_cmd_4_step)
+
 	and	$3F			; max	64
 	ld	(ix+TRACK_Step),a
 	
@@ -2848,6 +2866,9 @@ _pcAY_cmd1e_sample:
 ; WILL DISABLE INTERRUPTS !!!!
 ;===========================================================
 replay_route:
+IFDEF TTVOICE
+	call	sccv_capture		; voice A pitch/volume, sample channels silent
+ENDIF
 ;---------------
 ; P S	G 
 ;---------------
@@ -2921,8 +2942,22 @@ _ptAY_loop:
 	ld	a,(AY_regEnvShape)
 	and	a
 	jr.	z,_ptAY_noEnv
-	
-	ld	b,13
+
+	ld	b,11
+	ld	de,(AY_regEnvL)
+
+	out	(c),b
+	inc	c
+	out 	(c),e	
+	dec	c
+	inc	b
+
+	out	(c),b
+	inc	c
+	out 	(c),d	
+	dec	c
+	inc	b
+
 	out	(c),b
 	inc	c
 	out 	(c),a
@@ -2932,7 +2967,12 @@ _ptAY_loop:
 	
 	
 _ptAY_noEnv:
+IFDEF TTVOICE
+	call	sccv_restore_psg		; the muted PSG volumes back in the shadow
+ENDIF
 scc_route:
+
+
 ;--------------
 ; S C	C 
 ;--------------
@@ -2996,16 +3036,29 @@ scc_route:
 	ld	de,_0x9860_2
 	call	_write_SCC_wave
 0:
-	ld	a,(SCC_slot)			; Recuperamos el slot
-	ld	h,0x80
-	call enaslt
- 
 	ld	bc,16
 	ld	de,_0x9880
 	ld	hl,SCC_registers
 	ldir
+IFDEF TTVOICE
+	;--- the muted volumes are only for the chip: a frame without replay_play
+	;--- (60Hz equalization) must still see the real volume of the voice A channel
+	ld	hl,sccv_saved_vol+SCCV_PSG_CHANNELS
+	ld	de,SCC_regVOLA
+	ld	bc,SCCV_SCC_CHANNELS
+	ldir
+ENDIF
+
+	ld	a,(SCC_slot)			; Recuperamos el slot
+	cp	255
+	ret	z					; no SCC -> nothing to write to the cartridge
+	ld	h,0x80
+	call enaslt
 
 	call scc_reg_update
+IFDEF TTVOICE
+	call	sccv_update			; voice B, cartridge still in page 2
+ENDIF
 
 	ld	a,(mapper_slot)				; Recuperamos el slot
 	ld	h,0x80
@@ -3014,13 +3067,22 @@ scc_route:
 
 			
 scc_reg_update:
+
 	ld	a,(SCC_type)
 	and	a
 	jp	z,99f
 	; --- SCC+ enable
+IFDEF TTVOICE
+	ld	a,(sccv_voice_b+SV_BANK_HI)	; SCC+ enabled (bit 7), any sample bank
+ELSE
 	ld   a,0x80
+ENDIF
 	ld   (0xB000), a      ; Map SCC-I registers into page 3
+IFDEF TTVOICE
+	ld	a,(sccv_mode)			; SCC+ mode, with the RAM window when the samples are in RAM
+ELSE
 	ld   a, 0x20
+ENDIF
 	ld   (0xBFFE), a      ; Unlock waveform RAM for writing
 	ld	bc,0xb800
 	ld 	a,32*5;+(3*5)+1
@@ -3057,6 +3119,9 @@ loop:
 	ex 	af,af'		;'
 	dec 	a
 	jr 	nz, loop
+
+
+
 	ret
 
 
@@ -3068,6 +3133,13 @@ loop:
 ; Data is not written to SCC but into RAM	shadow registers.
 ;==================
 _write_SCC_wave:
+IFDEF TTVOICE
+	cp	SCCV_WAVE_SAMPLE
+	jr.	c,99f
+	cp	SCCV_WAVE_END
+	ret	c				; sample instrument: no SCC waveform
+99:
+ENDIF
 	bit	4,(hl)
 	jr.	nz,_write_SCC_special
 	add	a,a
@@ -3210,16 +3282,605 @@ draw_SCCdebug:
 
 	ret
 	
+IFDEF TTVOICE
+;===========================================================
+; --- sccv_voice_of
+; A = instrument waveform -> for a sample instrument (32-95): C, HL = its
+; voice record (32-63 voice A, 64-95 voice B), A = sample number; for an SCC
+; waveform: NC. Keeps BC, DE.
+;===========================================================
+sccv_voice_of:
+	cp	SCCV_WAVE_SAMPLE
+	ccf
+	ret	nc				; 0-31: an SCC waveform
+	cp	SCCV_WAVE_END
+	ret	nc				; 96 and up: no sample
+	ld	hl,sccv_voice_a
+	bit	SCCV_WAVE_B_BIT,a
+	jr.	z,99f
+	ld	hl,sccv_voice_b
+99:
+	and	SCCV_WAVE_INDEX
+	scf
+	ret
+
+
+;===========================================================
+; --- sccv_song_start
+; Playback starts: the one-shot volume and rate of both voices go back to
+; their defaults (as SccvSongStart in the re-player), both voices stop.
+; Changes AF.
+;===========================================================
+sccv_song_start:
+	ld	a,SCCV_VOLUME_MAX
+	ld	(sccv_voice_a+SV_FX_VOLUME),a
+	ld	(sccv_voice_b+SV_FX_VOLUME),a
+	ld	a,SCCV_RATE_DEFAULT
+	ld	(sccv_voice_a+SV_FX_RATE),a
+	ld	(sccv_voice_b+SV_FX_RATE),a
+					; continue: both voices stop
+
+;===========================================================
+; --- sccv_stop_all
+; Both voices stop in the next replay_route and lose their owners.
+; Changes AF.
+;===========================================================
+sccv_stop_all:
+	ld	a,SCCV_REQ_STOP
+	ld	(sccv_voice_a+SV_REQUEST),a
+	ld	(sccv_voice_b+SV_REQUEST),a
+	xor	a
+	ld	(sccv_voice_a+SV_OWNER),a
+	ld	(sccv_voice_a+SV_OWNER+1),a
+	ld	(sccv_voice_b+SV_OWNER),a
+	ld	(sccv_voice_b+SV_OWNER+1),a
+	ret
+
+
+;===========================================================
+; --- sccv_note_check
+; After a pattern line is decoded: a new note on a PSG or SCC channel with a
+; sample instrument starts that sample on the instrument's voice (waveform
+; 32-63 voice A, 64-95 voice B) for that channel; per voice the last such
+; note wins. The sample's NOTE_OFFSET is added to the note (guide 8.2, 9.5).
+; Changes AF, DE, HL; keeps BC and IX.
+;===========================================================
+sccv_note_check:
+	push	bc
+	push	ix
+	ld	ix,TRACK_Chan1
+	ld	b,SCCV_CHANNELS
+.chanLoop:				; check the PSG and SCC channels (B = channels left)
+	bit	_TRG_NOT,(ix+TRACK_Flags)
+	jr.	z,.nextChan			; no new note
+	ld	a,(ix+TRACK_Waveform)
+	call	sccv_voice_of		; -> HL = its voice, A = sample
+	jr.	nc,.nextChan		; waveform instrument
+	ld	c,a				; C = sample
+	ld	de,SV_REQUEST
+	add	hl,de
+	ld	(hl),a			; SV_REQUEST = the sample
+	inc	hl
+	ld	(hl),0			; SV_ONESHOT: played as an instrument
+	inc	hl
+	push	ix
+	pop	de
+	ld	(hl),e
+	inc	hl
+	ld	(hl),d			; SV_OWNER = this channel
+	ld	e,c
+	ld	d,0
+	ld	hl,sccv_note_offset
+	add	hl,de
+	ld	a,(ix+TRACK_Note)
+	add	a,(hl)
+	dec	a
+	cp	SCCV_NOTE_MAX
+	jr.	nc,.nextChan		; outside the tone table -> note unchanged
+	inc	a
+	ld	(ix+TRACK_Note),a
+.nextChan:				; next TRACK record
+	ld	de,TRACK_REC_SIZE
+	add	ix,de
+	djnz	.chanLoop
+	pop	ix
+	pop	bc
+	ret
+
+
+;===========================================================
+; --- sccv_capture
+; At the start of replay_route, before the chip registers are written: the
+; period and volume of each voice's owner go to its SV_PITCH/SV_VOLUME, and
+; every PSG and SCC channel with a sample instrument is made silent. The
+; volumes are saved in sccv_saved_vol: sccv_restore_psg puts the PSG ones
+; back after the AY write, scc_route the SCC ones after the copy. A PSG owner
+; gives its period - 1 (the SCC convention, so a sample sounds the same on a
+; PSG and an SCC track) and its volume from the SCC table (linear). A voice
+; played as an instrument stops when its owner no longer plays a sample note
+; on that voice (rest, other instrument). Changes all but IY.
+;===========================================================
+sccv_capture:
+	push	iy
+	ld	hl,AY_regVOLA
+	ld	de,sccv_saved_vol
+	ld	bc,SCCV_PSG_CHANNELS
+	ldir
+	ld	hl,SCC_regVOLA
+	ld	bc,SCCV_SCC_CHANNELS
+	ldir
+	ld	iy,sccv_voice_a
+	call	.release
+	ld	iy,sccv_voice_b
+	call	.release
+	ld	ix,TRACK_Chan1		; the PSG channels, then the SCC ones
+	ld	hl,AY_regToneA
+	ld	de,AY_regVOLA
+	ld	b,SCCV_PSG_CHANNELS
+	call	.channels
+	ld	hl,SCC_regToneA		; IX is at TRACK_Chan4 now
+	ld	de,SCC_regVOLA
+	ld	b,SCCV_SCC_CHANNELS
+	call	.channels
+	pop	iy
+	ret
+
+.release:				; IY = voice: stop it when its owner no longer plays a sample note on it
+	ld	l,(iy+SV_OWNER)
+	ld	h,(iy+SV_OWNER+1)
+	ld	a,h
+	or	l
+	ret	z				; no owner: idle, or a one-shot
+	push	hl
+	pop	ix
+	bit	_ACT_NOT,(ix+TRACK_Flags)
+	jr.	z,.stop			; rest / note off
+	ld	a,(ix+TRACK_Waveform)
+	call	sccv_voice_of		; -> HL = the voice its instrument plays on now
+	jr.	nc,.stop			; a waveform instrument now
+	push	iy
+	pop	de
+	or	a
+	sbc	hl,de
+	ret	z				; still a sample note on this voice
+.stop:				; the owner stopped -> stop the voice
+	ld	(iy+SV_REQUEST),SCCV_REQ_STOP
+	ld	(iy+SV_OWNER),0
+	ld	(iy+SV_OWNER+1),0
+	ret
+
+.channels:				; HL = tone registers, DE = volumes, B channels from IX
+	ld	a,(ix+TRACK_Waveform)
+	push	hl
+	call	sccv_voice_of		; -> HL = its voice
+	push	hl
+	pop	iy				; IY = the voice (only used for a sample instrument)
+	pop	hl
+	jr.	nc,.nextChan		; waveform instrument: plays on its chip
+	ld	a,(iy+SV_OWNER)
+	cp	ixl
+	jr.	nz,.mute			; not the owner
+	ld	a,(iy+SV_OWNER+1)
+	cp	ixh
+	jr.	nz,.mute			; not the owner
+	push	hl
+	ld	a,(hl)
+	inc	hl
+	ld	h,(hl)
+	ld	l,a				; HL = period of the owner
+	bit	_PSG_SCC,(ix+TRACK_Flags)
+	jr.	nz,.sccOwner
+	dec	hl				; PSG period - 1 = SCC period of the same note
+	ld	(iy+SV_PITCH),l
+	ld	(iy+SV_PITCH+1),h
+	call	.psgVolume
+	jr.	.ownerDone
+.sccOwner:				; an SCC owner: its period and volume as they are
+	ld	(iy+SV_PITCH),l
+	ld	(iy+SV_PITCH+1),h
+	ld	a,(de)
+.ownerDone:				; A = the voice's volume
+	ld	(iy+SV_VOLUME),a
+	pop	hl
+.mute:				; the channel itself stays silent
+	xor	a
+	ld	(de),a
+.nextChan:				; next channel: tone register, volume, TRACK record
+	inc	hl
+	inc	hl
+	inc	de
+	push	de
+	ld	de,TRACK_REC_SIZE
+	add	ix,de
+	pop	de
+	djnz	.channels
+	ret
+
+.psgVolume:				; IX = PSG owner -> A = its volume from the SCC table
+	push	bc
+	push	hl
+	ld	a,(ix+TRACK_VolumeAdd)
+	or	(ix+TRACK_Volume)
+	ld	c,a
+	sub	(ix+TRACK_cmd_VolumeAdd)	; tremolo, as replay_process_chan_AY
+	jr.	nc,99f
+	ld	a,c
+	and	0x0f
+99:
+	ld	hl,mainSCCvol			; the SCC balance
+	sub	(hl)
+	jr.	nc,98f
+	xor	a
+98:
+	ld	l,a
+	ld	h,0
+	ld	bc,SCC_VOLUME_TABLE
+	add	hl,bc
+	ld	a,(hl)
+	pop	hl
+	pop	bc
+	ret
+
+
+;===========================================================
+; --- sccv_restore_psg
+; After the AY write: the PSG volumes sccv_capture made silent come back in
+; the shadow registers (a frame without replay_play must still see them).
+; Changes BC, DE, HL.
+;===========================================================
+sccv_restore_psg:
+	ld	hl,sccv_saved_vol
+	ld	de,AY_regVOLA
+	ld	bc,SCCV_PSG_CHANNELS
+	ldir
+	ret
+
+
+;===========================================================
+; --- sccv_update
+; Starts requested samples and keeps the FIFOs of both voices filled from
+; the cartridge ROM with the fill engine (guide 5.3, 5.6, 7.5). A voice
+; plays a sample as an instrument (period and volume of its owner channel,
+; HOLD on an underrun) or once from an effect (C4y-C7y voice A, C8y-CBy voice
+; B: rate from the period table, effect volume, silent at the end). Both
+; voices use the window 0x8000-0xBFFF: each fill maps its own banks first.
+; Called from scc_route with the SCCVoice in page 2 in SCC+ mode. Changes all.
+;===========================================================
+sccv_update:
+	ld	a,(sample_count)
+	and	a
+	ret	z				; no SCCVoice samples
+	push	ix
+	ld	ix,sccv_voice_a
+	call	sv_update
+	ld	ix,sccv_voice_b
+	call	sv_update
+	pop	ix
+	ret
+
+
+;===========================================================
+; --- sv_update
+; IX = voice: starts its requested sample, or keeps the playing one going.
+; Changes all but IX.
+;===========================================================
+sv_update:
+	ld	a,(ix+SV_REQUEST)
+	cp	SCCV_REQ_NONE
+	jr.	z,.running			; no new request
+	ld	(ix+SV_REQUEST),SCCV_REQ_NONE
+	call	sv_start
+	ret	nc				; stopped, or no such sample
+	ld	a,SCCV_R_STEP
+	call	sv_reg
+	ex	de,hl
+	ld	hl,sccv_override
+	ld	bc,SCCV_OVERRIDE_LEN
+	ldir					; STEP, PRED_L, PRED_H (last: arms the override)
+	call	.pitch
+	call	.volume
+	ld	a,(ix+SV_FORMAT)
+	or	ADPCM_CTRL_START
+	bit	0,(ix+SV_ONESHOT)
+	jr.	nz,99f
+	or	ADPCM_CTRL_HOLD			; an instrument holds its last value on an underrun
+99:
+	ld	(ix+SV_CTRL_ON),a
+	ld	c,a
+	ld	a,SCCV_R_CTRL
+	call	sv_reg
+	ld	(hl),c
+	ld	(ix+SV_ACTIVE),SV_FILLING
+	jr.	sv_fill
+.running:				; keep the voice playing
+	ld	a,(ix+SV_ACTIVE)
+	and	a
+	ret	z				; idle
+	bit	0,(ix+SV_ONESHOT)
+	call	z,.pitch			; an instrument follows the period of its owner
+	call	.volume
+	jr.	sv_play
+
+.pitch:				; the period -> PITCH L/H: the owner's, or the effect rate's
+	bit	0,(ix+SV_ONESHOT)
+	jr.	nz,.ratePeriod
+	ld	e,(ix+SV_PITCH)
+	ld	d,(ix+SV_PITCH+1)
+	jr.	.writePitch
+.ratePeriod:			; one-shot: the period of the note of its rate index (guide 7.7)
+	ld	a,(ix+SV_FX_RATE)
+	and	a
+	jr.	nz,.rateNote
+	ld	a,SCCV_RATE_DEFAULT-12	; index 0 = an octave below the default
+.rateNote:				; A = rate index -> the note SCCV_RATE_NOTE + index - default
+	add	a,SCCV_RATE_NOTE-SCCV_RATE_DEFAULT
+	add	a,a
+	ld	e,a
+	ld	d,0
+	ld	hl,TRACK_ToneTable		; the period table of the song (not transposed)
+	add	hl,de
+	ld	e,(hl)
+	inc	hl
+	ld	d,(hl)
+	dec	de				; PSG period - 1 = SCC period: rate = 3579545 / PSG period
+.writePitch:			; DE = period
+	ld	a,SCCV_R_PITCH
+	call	sv_reg
+	ld	(hl),e
+	inc	hl
+	ld	(hl),d
+	ret
+
+.volume:				; the volume -> VOLUME: the owner's, or the effect volume
+	ld	c,(ix+SV_VOLUME)
+	bit	0,(ix+SV_ONESHOT)
+	jr.	z,99f
+	ld	c,(ix+SV_FX_VOLUME)	; C5y / C9y also work while the sample plays
+99:
+	ld	a,SCCV_R_VOLUME
+	call	sv_reg
+	ld	(hl),c
+	ret
+
+
+;--- IX = voice, A = register offset (SCCV_R_*) -> HL = its address. Keeps BC, DE.
+sv_reg:
+	or	(ix+SV_BASE)
+	ld	l,a
+	ld	h,SCCV_REG_HI
+	ret
+
+
+;===========================================================
+; --- sv_start
+; IX = voice, A = sample or SCCV_REQ_STOP. Stops and empties the voice;
+; for a sample: reads its record (override bytes to sccv_override), maps
+; the first segment and sets START/END/REPEAT -> C = started. The caller
+; starts the voice and fills it. Changes all but IX.
+;===========================================================
+sv_start:
+	ld	b,a
+	ld	a,SCCV_R_CTRL
+	call	sv_reg
+	ld	(hl),ADPCM_CTRL_FLUSH|ADPCM_CTRL_STOP
+	ld	(ix+SV_ACTIVE),SV_IDLE
+	ld	a,b
+	ld	hl,sample_count
+	cp	(hl)
+	ret	nc				; stop request or no such sample
+
+	;--- the record (records on 0x8000)
+	ld	l,a
+	ld	h,0
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl				; x SCCV_REC_SIZE
+	ld	de,SCCV_WINDOW+SCCV_REC_START
+	add	hl,de
+	ld	a,(sample_base_bank)
+	ld	(SCCV_PAGE4_BANKREG),a
+	ld	e,(hl)
+	inc	hl
+	ld	d,(hl)
+	inc	hl
+	ld	(ix+SV_POS),e
+	ld	(ix+SV_POS+1),d		; START
+	ld	e,(hl)
+	inc	hl
+	ld	d,(hl)
+	inc	hl
+	ld	(ix+SV_END),e
+	ld	(ix+SV_END+1),d		; END
+	ld	e,(hl)
+	inc	hl
+	ld	d,(hl)
+	inc	hl
+	ld	(ix+SV_REPEAT),e
+	ld	(ix+SV_REPEAT+1),d		; REPEAT_START (= END: no loop)
+	ld	de,sccv_override
+	ldi
+	ldi
+	ldi					; STEP, PRED_L, PRED_H
+	ld	a,(hl)
+	and	ADPCM_CTRL_FORMAT
+	ld	(ix+SV_FORMAT),a
+	call	sv_segment
+	scf					; C = started
+	ret
+
+
+;===========================================================
+; --- sv_segment
+; IX = voice. Maps the block pair of SV_POS in the window and sets the
+; START/END/REPEAT registers up to the window end or the sample END; only
+; the last segment gets the real loop (guide 5.6) -> SV_POS = segment end,
+; SV_LAST. Changes all but IX.
+;===========================================================
+sv_segment:
+	ld	l,(ix+SV_POS)
+	ld	h,(ix+SV_POS+1)
+	ld	a,h
+	and	SCCV_PAIR_MASK
+	ld	c,a				; C = high byte of the pair start offset
+	rlca
+	rlca
+	rlca				; first block of the pair (2 x pair)
+	ld	b,a
+	ld	a,(sample_base_bank)
+	add	a,b
+	ld	(ix+SV_BANK_LO),a
+	ld	(SCCV_PAGE4_BANKREG),a	; even block on page 4
+	inc	a
+	or	SCCV_PAGE5_SCCPLUS
+	ld	(ix+SV_BANK_HI),a
+	ld	(SCCV_PAGE5_BANKREG),a	; odd block on page 5, SCC+ stays on
+	ld	a,(ix+SV_BASE)
+	or	SCCV_R_START
+	ld	e,a
+	ld	d,SCCV_REG_HI
+	ld	a,l
+	ld	(de),a
+	inc	de
+	ld	a,h
+	and	SCCV_WINDOW_MASK
+	or	SCCV_WINDOW_HI
+	ld	(de),a			; START = window address of SV_POS
+	ld	a,c
+	add	a,SCCV_PAIR_SIZE_HI		; high byte of the next pair start
+	jr.	c,.lastSegment		; beyond 64KB -> the sample END comes first
+	ld	d,a
+	ld	e,0				; DE = window end offset
+	ld	l,(ix+SV_END)
+	ld	h,(ix+SV_END+1)
+	or	a
+	sbc	hl,de
+	jr.	c,.lastSegment		; END before the window end
+	jr.	z,.lastSegment		; END at the window end
+	ld	(ix+SV_POS),e
+	ld	(ix+SV_POS+1),d		; next segment starts at the window end
+	ld	(ix+SV_LAST),0
+	ld	h,d
+	ld	l,e				; no loop in this segment: REPEAT = END
+	jr.	.setEnd
+.lastSegment:			; the segment ends at the sample END, with its loop
+	ld	e,(ix+SV_END)
+	ld	d,(ix+SV_END+1)
+	ld	l,(ix+SV_REPEAT)
+	ld	h,(ix+SV_REPEAT+1)
+	ld	(ix+SV_LAST),1
+.setEnd:				; DE = END, HL = REPEAT offset -> window addresses (C = pair start)
+	ld	a,d
+	sub	c
+	add	a,SCCV_WINDOW_HI
+	ld	d,a
+	ld	a,h
+	sub	c
+	add	a,SCCV_WINDOW_HI
+	ld	h,a
+	push	hl
+	ld	a,SCCV_R_END
+	call	sv_reg
+	ld	(hl),e
+	inc	hl
+	ld	(hl),d			; END
+	pop	de
+	ld	a,SCCV_R_REPEAT
+	call	sv_reg
+	ld	(hl),e
+	inc	hl
+	ld	(hl),d			; REPEAT
+	ret
+
+
+;===========================================================
+; --- sv_play
+; IX = voice that is playing. Maps its banks and fills its FIFO; at a
+; window end the next segment follows, at the sample END the FIFO plays
+; out and the voice goes idle. Changes all but IX.
+;===========================================================
+sv_play:
+	ld	a,(ix+SV_BANK_LO)
+	ld	(SCCV_PAGE4_BANKREG),a
+	ld	a,(ix+SV_BANK_HI)
+	ld	(SCCV_PAGE5_BANKREG),a
+	ld	a,(ix+SV_ACTIVE)
+	cp	SV_DRAINING
+	jr.	z,.drain			; sample END reached
+	ld	a,SCCV_R_FILL
+	call	sv_reg
+	ld	a,(hl)			; bytes the last fill could not get
+	and	a
+	jr.	z,.checkActive		; last fill complete -> fill again
+	ld	a,(ix+SV_LAST)
+	and	a
+	jr.	z,.nextSegment		; window end reached -> next block pair
+	ld	(ix+SV_ACTIVE),SV_DRAINING	; sample END reached: the FIFO plays out
+	ret
+.nextSegment:			; continue the sample in the next block pair
+	call	sv_segment
+.checkActive:			; an underrun stops the voice: start it again, then fill
+	ld	a,SCCV_R_CTRL
+	call	sv_reg
+	bit	0,(hl)			; STATUS: ACTIVE
+	jr.	nz,sv_fill
+	ld	a,(ix+SV_CTRL_ON)
+	ld	(hl),a			; START again (decoder reset, FIFO empty)
+	jr.	sv_fill
+.drain:				; FIFO empty -> idle (a one-shot is silent already: no HOLD)
+	ld	a,SCCV_R_DATA
+	call	sv_reg
+	ld	a,(hl)			; FIFO level
+	and	a
+	ret	nz
+	ld	a,SCCV_R_CTRL
+	call	sv_reg
+	ld	(hl),ADPCM_CTRL_STOP	; also silences an instrument that ends (HOLD)
+	ld	(ix+SV_ACTIVE),SV_IDLE
+	ret
+
+;--- IX = voice, its banks mapped: fill the FIFO up to the target, then wait
+;--- until FILL_BUSY (status bit 6) is 0 before banks may change (guide 5.3).
+sv_fill:
+	ld	a,SCCV_R_FILL
+	call	sv_reg
+	ld	(hl),SCCV_FILL_TARGET
+	ld	a,SCCV_R_CTRL
+	call	sv_reg
+	ld	b,SCCV_FILL_TIMEOUT
+.wait:				; wait for the fill engine (B = polls left)
+	bit	SCCV_STATUS_FILLBUSY,(hl)
+	ret	z				; fill done
+	djnz	.wait
+	ret
+ENDIF
+
+
+
 ;=============
 ; in [A] the morph active status	
 replay_process_morph:
+	;--- CE3: restart the chorus on a new note in the track that started it.
+	;--- Tested before the timer: _TRG_NOT is only set in the frame of the note.
+	ld	a,(replay_morph_type)
+	cp	3
+	jp	nz,.timer			; not CE3 -> no restart test
+	ld	hl,(replay_morph_flags)
+	bit	_TRG_NOT,(hl)
+	jp	z,.timer			; no new note -> normal timing
+	xor	a
+	ld	(replay_morph_counter),a
+	inc	a
+	ld	(replay_morph_timer),a		; timer 1 -> next step in this frame
+
+.timer:					; count down to the next morph/chorus step
 	ld	hl,replay_morph_timer
 	dec	(hl)
 	ret	nz
 	
 	;---- not sure what to do with this.
 	; trigger any waveform updates
-	ld	b,4
+	ld	b,5
 	ld	de,TRACK_REC_SIZE
 	ld	hl,TRACK_Chan4+TRACK_Flags
 10:	
@@ -3232,7 +3893,8 @@ replay_process_morph:
 	
 	ld	a,(replay_morph_type)
 	cp	2
-	jp	nz,.morph
+	jp	c,.morph
+
 .chorus:
 	ld	a,(replay_morph_speed)
 	ld	(replay_morph_timer),a
@@ -3240,9 +3902,9 @@ replay_process_morph:
 	;--- Increase the step
 	ld	a,(replay_morph_counter)
 	inc	a
-	and	31
+      and   31
 	ld	(replay_morph_counter),a
-	ld	b,a
+	ld	b,a	
 
 	;--- load chorus with offset (step)
 	ld	de,_WAVESSCC	
@@ -3303,10 +3965,6 @@ replay_process_morph:
 	jp	nz,.loop2_add
 .loop_end:
 	ret
-
-
-
-
 
 .morph:	
 	;---- timer ended.

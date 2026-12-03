@@ -198,7 +198,11 @@ ENDIF
 		;--- sample nr up
 			ld	a,(hl)
 IFDEF TTSCC
+IFDEF TTVOICE
+			cp	SCCV_WAVE_END-1		; waveforms, then samples (A00-A1F, B00-B1F)
+ELSE
 			cp	MAX_WAVEFORM-1
+ENDIF
 			ret	nc
 			inc	a
 ELSE
@@ -364,6 +368,11 @@ IFDEF TTSCC
 
 		;--- calculate the current wave pos in RAM
 		ld	a,(instrument_waveform)	; get the current waveform
+IFDEF TTVOICE
+		cp	SCCV_WAVE_SAMPLE
+		ld	hl,waveform_buffer	; sample instrument: no waveform, use a buffer
+		jr.	nc,99f
+ENDIF
 		ld	hl,_WAVESSCC
 		and	a
 		jr.	z,99f
@@ -420,6 +429,11 @@ IFDEF TTSCC
 
 		;--- calculate the current wave pos in RAM
 		ld	a,(instrument_waveform)	; get the current waveform
+IFDEF TTVOICE
+		cp	SCCV_WAVE_SAMPLE
+		ld	hl,waveform_buffer	; sample instrument: no waveform, use a buffer
+		jr.	nc,99f
+ENDIF
 		ld	hl,_WAVESSCC
 		and	a
 		jr.	z,99f

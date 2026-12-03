@@ -8,7 +8,59 @@ IFDEF TTSCC
 ;
 ;=================================
 process_key_samplejazz:
-	
+IFDEF TTVOICE
+;--- Sample editor keyjazz: a note key plays sample_current on SCCVoice
+;--- voice B (CAy/CBy on the keyjazz line), until the key is released.
+	ld	a,(key)
+	and	a
+	ret	z				; no new key (called every main loop)
+	call	set_songpage
+	ld	a,(key_value)
+	ld	(replay_key),a
+	cp	128				; CTRL combination?
+	jr.	nc,.end
+	cp	88				; SHIFT?
+	jr.	c,99f
+	sub	88
+99:
+	cp	48
+	jr.	nc,.end			; no note under this key
+	ld	hl,_KEY_NOTE_TABLE
+	add	a,l
+	ld	l,a
+	jr.	nc,99f
+	inc	h
+99:
+	ld	a,(hl)
+	cp	255
+	jr.	z,.end			; no note under this key
+
+	call	replay_init
+	call	set_songpage
+	ld	hl,_KEYJAZZ_LINE
+	ld	de,_KEYJAZZ_LINE+1
+	ld	bc,SONG_PATLNSIZE-1
+	ld	(hl),0
+	ldir					; empty keyjazz line
+	ld	a,(sample_current)
+	add	a,0xa0			; CAy for samples 0-15, CBy for 16-31
+	ld	(_KJ_SCC+3),a		; SCC 1 cell: no note, no instrument, C, sample
+	ld	a,0x0c
+	ld	(_KJ_SCC+2),a
+	ld	hl,_KEYJAZZ_LINE
+	ld	(replay_patpointer),hl
+	ld	a,2
+	ld	(replay_speed_timer),a
+	ld	(replay_mode),a
+.wait:				; wait till the key is released (replay stops)
+	ld	a,(replay_mode)
+	and	a
+	jr.	z,.end
+	halt
+	jr.	.wait
+.end:				; restore the song page
+	call	set_songpage
+ENDIF
 	ret
 
 

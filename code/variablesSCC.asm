@@ -10,7 +10,60 @@ INSTRUMENT_LEN	equ 32		; max lines of data for macro
 INSTRUMENT_SIZE	equ (INSTRUMENT_LEN*4)+3		; size of 1 instrument macro
 MAX_WAVEFORM	equ 32
 MAX_DRUMS		equ 20				; max number of drum macros
-MAX_SAMPLES		equ 16
+
+IFDEF TTVOICE
+MAX_SAMPLES		equ 32
+
+;===========================================================
+; --- SCCVoice sample record (guide section 8.2)
+;
+; 16 bytes per sample, at the start of ROM bank sample_base_bank
+; (read from the cartridge, see code/sound/sccvoice.asm). Offsets are
+; 16-bit, counted from the first record; little-endian.
+;   0     NOTE_OFFSET (signed)   1-2  START   3-4  END (exclusive)
+;   5-6   REPEAT_START (= END: no loop)
+;   7     REPEAT_STEP   8  REPEAT_PRED_L   9  REPEAT_PRED_H
+;   10    FORMAT = ADPCM_CTRL bits (0x00 ADPCM, 0x20 RAW8, 0x80 RAW4)
+;   11-15 unused (0)
+; sample_names: MAX_SAMPLES x 8 bytes, space padded (display only).
+;===========================================================
+SCCV_REC_SIZE		equ 16
+SCCV_REC_NOTEOFFSET	equ 0		; 1 byte, signed
+SCCV_REC_START		equ 1		; 2 bytes
+SCCV_REC_END		equ 3		; 2 bytes, exclusive
+SCCV_REC_REPSTART		equ 5		; 2 bytes, = END: no loop
+SCCV_REC_REPSTEP		equ 7		; 1 byte
+SCCV_REC_REPPREDL		equ 8		; 1 byte
+SCCV_REC_REPPREDH		equ 9		; 1 byte
+SCCV_REC_FORMAT		equ 10	; 1 byte, ADPCM_CTRL format bits
+
+; --- ADPCM sample data blocks. The reserved sample window (page 2,
+; set_samplepage, 16KB) currently holds SCCV_NUM_BLOCKS = 2 blocks of
+; SCCV_BLOCK_SIZE = 8KB each, back-to-back -- matching the SCC
+; mapper's native page granularity (see the guide, section 6.1).
+; With only 2 blocks reserved, both fit in the single already-paged
+; 16KB window: block 0 sits at SCCV_BLOCK_BASE, block 1 immediately
+; after it at +SCCV_BLOCK_SIZE. There is no per-block mapper-segment
+; switch to do yet -- see sccv_block_address in disk.asm. If more
+; blocks are ever reserved (beyond this one 16KB segment), that
+; routine is the one place that needs to grow into real segment
+; switching via mapper.asm.
+SCCV_BLOCK_BASE		equ 0x8000
+sample_table		equ 0x8000	; 32 x 16-byte sample records (SCCV_REC_* offsets)
+SCCV_BLOCK_SIZE		equ 0x2000
+SCCV_NUM_BLOCKS		equ 2
+
+
+ADPCM_CTRL_START	equ 0x01
+ADPCM_CTRL_STOP		equ 0x02
+ADPCM_CTRL_HOLD		equ 0x10		; on an underrun: hold the last value (1) or go silent (0), guide 3.1
+ADPCM_CTRL_RAW8MODE	equ 0x20
+ADPCM_CTRL_FLUSH	equ 0x40
+ADPCM_CTRL_RAW4MODE	equ 0x80
+ADPCM_CTRL_FORMAT	equ ADPCM_CTRL_RAW8MODE|ADPCM_CTRL_RAW4MODE	; data format bits
+ENDIF
+
+
 
 
 PATTERN_WIN	equ 0			; pattern edit window
@@ -128,6 +181,10 @@ mapper_slot		#1
 SCC_slot:		#1	;scc slot
 SCC_slot_found:	#1	;scc slot where detection routine found SCC
 SCC_type:		#1	;SCC type (0 = scc, 1= SCC+)
+SCC_rank:		#1	;SCC_RANK_* of the found SCC (detection only)
+IFDEF TTVOICE
+SCC_voice_found:	#1	;1 = the found SCC is an SCCVoice
+ENDIF
 r800:			#1	; CPU mode
 
 vsf:		#1	; vdp type for correct playback on 60hz
@@ -152,13 +209,17 @@ song_pattern		#1
 song_pattern_offset	#1		; offset to draw
 song_pattern_line		#1		; line to edit
 
-;--- Lofi samples
+IFDEF TTVOICE
+;--- SCCVoice samples
+sample_count		#1	; number of samples in the cartridge ROM (0 = none)
+sample_total_blocks	#1	; number of sample banks in the cartridge ROM
+sample_base_bank		#1	; ROM bank of sample block 0 (holds the records)
 sample_current		#1	; Current sample number
-sample_enabled		#1	; Set if samples are loaded (this results in last 8 pages to be lost)
+;sample_enabled		#1	; Set if samples are loaded (this results in last 8 pages to be lost)
 sample_end			#2	; pointer to free address space.
-sample_names		#8*16
+sample_names		#MAX_SAMPLES*8			; 32 x 8-byte space-padded names, display only
 sample_step			#1
-sample_offsets		#4*16		; note, start offset, end offset, loop offset
+ENDIF
 
 
 MainMixer:				#1

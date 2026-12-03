@@ -1243,7 +1243,27 @@ _note:
 	cp	_DEL
 	jr.	nz,99f
 _pktc_delcmd:
-	call	get_chanrecord_location	
+	;--- anything to erase? (command nibble or parameter)
+	call	get_chanrecord_location
+	inc	hl
+	inc	hl
+	ld	a,(hl)
+	and	0x0f
+	inc	hl
+	or	(hl)
+	push	af
+	call	set_songpage
+	pop	af
+	jr.	z,_process_key_trackbox_compact_END_sound	; empty: nothing to log
+
+	;--- logging: two bytes change, so a block action (one undo step)
+	ld	a,(song_pattern)
+	ld	b,a
+	call	set_patternpage
+	call	init_log_block
+	call	set_songpage			; song page is expected
+
+	call	get_chanrecord_location
 	inc	hl
 	inc	hl
 	ld	a,(hl)
@@ -1251,8 +1271,9 @@ _pktc_delcmd:
 	ld	(hl),a
 	inc	hl
 	ld	(hl),0
-;	ld	a,(current_song)
-	call	set_songpage
+
+	;--- logging
+	call	store_log_block
 	call	update_trackbox
 	jr.	_process_key_trackbox_compact_END_sound
 	

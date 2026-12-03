@@ -23,6 +23,11 @@ update_sccwave:
 	ld	(_sccwave_pnt),hl
 	;--- calculate the current wave pos in RAM
 	ld	a,(instrument_waveform)	; get the current waveform
+IFDEF TTVOICE
+	sub	SCCV_WAVE_SAMPLE
+	jr.	nc,draw_sample_info	; sample instrument: show the sample instead
+	ld	a,(instrument_waveform)
+ENDIF
 	ld	hl,_WAVESSCC
 	and	a
 	jr.	z,99f
@@ -93,6 +98,11 @@ _uss_lineloop:
 
 	;--- calculate the current wave pos in RAM
 	ld	a,(instrument_waveform)	; get the current waveform
+IFDEF TTVOICE
+	cp	SCCV_WAVE_SAMPLE
+	ld	hl,waveform_buffer	; sample instrument: no waveform, use a buffer
+	jr.	nc,99f
+ENDIF
 	ld	hl,_WAVESSCC
 	and	a
 	jr.	z,99f
@@ -422,6 +432,10 @@ update_waveform_val:
 	ld	(_scc_waveform_val),a
 	;show the column value
 	ld	a,(instrument_waveform)
+IFDEF TTVOICE
+	cp	SCCV_WAVE_SAMPLE
+	ret	nc				; sample instrument: no waveform to edit
+ENDIF
 	ld	h,0
 	ld	l,a
 	add	hl,hl		;2
@@ -445,6 +459,10 @@ update_waveform_val:
 
 get_waveform_val:
 	ld	a,(instrument_waveform)
+IFDEF TTVOICE
+	cp	SCCV_WAVE_SAMPLE
+	ret	nc				; sample instrument: no waveform to edit
+ENDIF
 	ld	h,0
 	ld	l,a
 	add	hl,hl		;2
@@ -465,3 +483,178 @@ get_waveform_val:
 	call	update_sccwave
 	ret
 
+IFDEF TTVOICE
+;===========================================================
+; --- draw_sample_info
+; A = instrument waveform - SCCV_WAVE_SAMPLE (0-63: voice A, then B). Shows
+; the sample of a sample instrument where the waveform and the wave editor are:
+; voice and number (A00-B1F), name, START, END, length, loop, format and note
+; offset (cartridge ROM or sample RAM).
+;===========================================================
+draw_sample_info:
+	and	SCCV_WAVE_INDEX		; the sample number, for either voice
+	ld	(_SI_sample),a
+	ld	a,"A"
+	ld	hl,instrument_waveform
+	bit	SCCV_WAVE_B_BIT,(hl)
+	jr.	z,99f
+	ld	a,"B"
+99:	ld	(_LABEL_SI_NAME+SI_NR_POS-1),a	; voice A or B
+	ld	a,(_SI_sample)
+	call	sccv_read_record		; record -> sccv_record (0 when missing)
+
+	;--- clear the waveform area and the wave editor
+	ld	hl,(80*10)+47
+	ld	c,SI_WAVE_ROWS
+.clearWave:				; clear the waveform rows (C = rows left)
+	push	hl
+	push	bc				; draw_label_fast changes C
+	ld	de,_SCCWAVE_TEXT
+	ld	b,SI_WAVE_WIDTH
+	call	draw_label_fast
+	pop	bc
+	pop	hl
+	ld	de,80
+	add	hl,de
+	dec	c
+	jr.	nz,.clearWave
+	ld	hl,(80*17)+28+5
+	ld	c,SI_EDIT_ROWS
+.clearEdit:				; clear the wave editor rows (C = rows left)
+	push	hl
+	push	bc				; draw_label_fast changes C
+	ld	de,_SCCWAVE_TEXT
+	ld	b,SI_EDIT_WIDTH
+	call	draw_label_fast
+	pop	bc
+	pop	hl
+	ld	de,80
+	add	hl,de
+	dec	c
+	jr.	nz,.clearEdit
+
+	;--- number and name
+	ld	a,(_SI_sample)
+	ld	de,_LABEL_SI_NAME+SI_NR_POS
+	call	draw_hex2
+	ld	a,(_SI_sample)
+	ld	hl,sample_count
+	cp	(hl)
+	ld	hl,_LABEL_SI_NONE		; sample not in the cartridge
+	jr.	nc,99f
+	add	a,a
+	add	a,a
+	add	a,a				; x 8 bytes per name
+	ld	e,a
+	ld	d,0
+	ld	hl,sample_names
+	add	hl,de
+99:
+	ld	de,_LABEL_SI_NAME+SI_NAME_POS
+	ld	bc,8
+	ldir
+
+	;--- START, END, length
+	ld	hl,(sccv_record+SCCV_REC_START)
+	ld	de,_LABEL_SI_START+SI_VAL_POS
+	call	draw_hex4
+	ld	hl,(sccv_record+SCCV_REC_END)
+	ld	de,_LABEL_SI_END+SI_VAL_POS
+	call	draw_hex4
+	ld	hl,(sccv_record+SCCV_REC_END)
+	ld	de,(sccv_record+SCCV_REC_START)
+	or	a
+	sbc	hl,de
+	ld	de,_LABEL_SI_LEN+SI_VAL_POS
+	call	draw_hex4
+
+	;--- loop: REPEAT_START and loop length, or none (REPEAT_START = END)
+	ld	hl,(sccv_record+SCCV_REC_END)
+	ld	de,(sccv_record+SCCV_REC_REPSTART)
+	or	a
+	sbc	hl,de				; HL = loop length
+	jr.	nz,99f
+	ld	hl,_LABEL_SI_NOLOOP
+	ld	de,_LABEL_SI_LOOP+SI_VAL_POS
+	ld	bc,SI_LOOP_LEN
+	ldir
+	jr.	88f
+99:
+	push	hl
+	ex	de,hl
+	ld	de,_LABEL_SI_LOOP+SI_VAL_POS
+	call	draw_hex4			; loop start
+	ld	a,"+"
+	ld	(de),a
+	inc	de
+	pop	hl
+	call	draw_hex4			; loop length
+88:
+
+	;--- format and note offset
+	ld	a,(sccv_record+SCCV_REC_FORMAT)
+	ld	hl,_LABEL_SI_ADPCM
+	bit	5,a				; ADPCM_CTRL_RAW8MODE
+	jr.	z,99f
+	ld	hl,_LABEL_SI_RAW8
+	jr.	88f
+99:
+	bit	7,a				; ADPCM_CTRL_RAW4MODE
+	jr.	z,88f
+	ld	hl,_LABEL_SI_RAW4
+88:
+	ld	de,_LABEL_SI_FMT+SI_VAL_POS
+	ld	bc,SI_FORMAT_LEN
+	ldir
+	ld	a,(sccv_record+SCCV_REC_NOTEOFFSET)
+	ld	de,_LABEL_SI_NOTE+SI_VAL_POS
+	call	draw_hex2
+
+	;--- draw the lines
+	ld	hl,(80*11)+48
+	ld	de,_LABEL_SI_NAME
+	call	draw_label
+	ld	hl,(80*13)+48
+	ld	de,_LABEL_SI_START
+	call	draw_label
+	ld	hl,(80*14)+48
+	ld	de,_LABEL_SI_END
+	call	draw_label
+	ld	hl,(80*15)+48
+	ld	de,_LABEL_SI_LEN
+	call	draw_label
+	ld	hl,(80*16)+48
+	ld	de,_LABEL_SI_LOOP
+	call	draw_label
+	ld	hl,(80*17)+48
+	ld	de,_LABEL_SI_FMT
+	call	draw_label
+	ld	hl,(80*18)+48
+	ld	de,_LABEL_SI_NOTE
+	call	draw_label
+	ret
+
+SI_WAVE_ROWS	equ 16			; waveform area: rows 10-25
+SI_WAVE_WIDTH	equ 32
+SI_EDIT_ROWS	equ 8			; wave editor: rows 17-24
+SI_EDIT_WIDTH	equ 13
+SI_NR_POS		equ 11			; positions in the labels below
+SI_NAME_POS		equ 14
+SI_VAL_POS		equ 10
+SI_LOOP_LEN		equ 9
+SI_FORMAT_LEN	equ 5
+
+_SI_sample:		db	0
+_LABEL_SI_NAME:	db	"Sample  : Sxx xxxxxxxx",0
+_LABEL_SI_START:	db	"Start   : xxxx",0
+_LABEL_SI_END:	db	"End     : xxxx",0
+_LABEL_SI_LEN:	db	"Length  : xxxx",0
+_LABEL_SI_LOOP:	db	"Loop    : xxxx+xxxx",0
+_LABEL_SI_FMT:	db	"Format  : xxxxx",0
+_LABEL_SI_NOTE:	db	"Note ofs: xx",0
+_LABEL_SI_NONE:	db	"(none)  "
+_LABEL_SI_NOLOOP:	db	"none     "
+_LABEL_SI_ADPCM:	db	"ADPCM"
+_LABEL_SI_RAW8:	db	"RAW8 "
+_LABEL_SI_RAW4:	db	"RAW4 "
+ENDIF

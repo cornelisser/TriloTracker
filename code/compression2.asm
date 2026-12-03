@@ -19,29 +19,26 @@ _dp_explode:
 	ret	z	; if 0,0 then end of pat data	
 	
 	ld	b,a
-	xor	a
 _dp_explode_loop:
-	ld	(hl),a
+	ld	(hl),0
 	inc	hl
-	;--- check memory range
-	push	af
-	ld	a,h;$c0
-	cp	$c0
-	jr.	c,99f
-	
-	pop	af
-	ret	
-;	ld	a,WIN_FILE_CORRUPT
-;	call	catch_diskerror
-99:
-	pop	af	
-	djnz	_dp_explode_loop	
+	;--- stop at the end of the pattern (patterns are 0x800 aligned)
+	ld	a,h
+	and	0x07
+	or	l
+	ret	z				; pattern full: ignore the rest (corrupt data)
+	djnz	_dp_explode_loop
 	jr.	_dp_loop
 
 _dp_value:
 	ld	(hl),a
 	inc	hl
-	jr.	_dp_loop	
+	;--- stop at the end of the pattern (patterns are 0x800 aligned)
+	ld	a,h
+	and	0x07
+	or	l
+	ret	z				; pattern full: ignore the rest (corrupt data)
+	jr.	_dp_loop
 
 
 ;====================================

@@ -62,24 +62,22 @@ ENDIF
 	ld	(song_order_len),a
 	ld	(song_order_pos_old),a
 
-IFDEF TTSCC
+IFDEF TTVOICE
 	;--- sample init
-	xor	a
 	ld	(sample_current),a
-	ld	(sample_enabled),a
 
-	ld	hl,sample_names
-	ld	(hl),0
-	ld	de,sample_names+1
-	ld	bc, 8*16-1
-	ldir
-	ld	hl,sample_offsets
-	ld	(hl),0
-	ld	de,sample_offsets+1
-	ld	bc, 4*16-1
-	ldir
-
-	ld	hl,$8040		; (16 times 8 bytes; base tone, start address, loop addres, note, ??)
+	;--- the names come from the cartridge ROM (sccv_read_header), not from the song
+;	ld	hl,sample_names
+;	ld	(hl),0
+;	ld	de,sample_names+1
+;	ld	bc, (MAX_SAMPLES*8)-1
+;	ldir
+;	ld	hl,sample_table
+;	ld	(hl),0
+;	ld	de,sample_table+1
+;	ld	bc, (MAX_SAMPLES*SCCV_REC_SIZE)-1
+;	ldir
+	ld	hl,SCCV_BLOCK_BASE	; nothing loaded yet -> memory-usage bar at 0
 	ld	(sample_end),hl
 ENDIF	
 
@@ -246,7 +244,7 @@ ENDIF
 	
 	; TODO Always set correct version
 _ns_TEMP:
-	db	"v0.14.0                         ",0	; 0 marker indicates placeholder 
+	db	"v0.14.2 SCCVoice                ",0	; 0 marker indicates placeholder
 	db	"                                "
 ;	db	"Richard Cornelisse      (c) ",YEAR
 _empty_ins_label:

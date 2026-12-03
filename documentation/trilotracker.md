@@ -11,8 +11,9 @@ features are documented.
 
 Version 0.10.0<br>
 # TriloTracker
-This tracker is available in 3 separate versions:
+This tracker is available in 4 separate versions:
 * TTSCC (PSG AY-3-8910 + SCC)
+* TTVoice (PSG AY-3-8910 + SCC + SCCVoice samples, see <a href="sccvoice.md">SCCVoice</a>)
 * TTFM (PSG AY-3-8910 + OPLL)
 * TTSMS (PSG SN76489 + OPLL)
 
@@ -23,12 +24,13 @@ This tracker is available in 3 separate versions:
 <a href="pattern_editor.md">Pattern editor</a>  
 <a href="instrument_editor.md">Instrument editor</a>  
 <a href="drum_editor.md">Drum editor</a>  
-Sample editor<br>
+<a href="sccvoice.md">SCCVoice</a> [TTVoice]: <a href="sccvoice_about.md">about</a>, <a href="sccvoice_setup.md">getting started</a>, <a href="sccvoice_samples.md">making samples</a>, <a href="sccvoice_mod2tmu.md">converting songs</a>  
 File menu<br>
 Configuration<br>
 
 ## Emulation
-<a href="emulation_emulicious.md">Emulicious</a> (Emulation)
+<a href="emulation_emulicious.md">Emulicious</a> (Emulation)  
+<a href="sccvoice_setup.md">openMSX with SCCVoice</a> (Emulation, TTVoice)
 
 
 ## Re-player

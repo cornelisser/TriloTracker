@@ -9,7 +9,8 @@ FREE_DRUM 		equ $4000 - SWAP_DRUM_END
 ;define YEAR "2021"
 define CHIPSET_CODE $10
 
-DEFINE TTFM 
+DEFINE TTFM
+DEFINE FM_LINEAR_PITCH			; FM tone values as block + 1 / F-num - 256: slides over octaves without a wrapper
 
 enaslt:          equ #0024
 

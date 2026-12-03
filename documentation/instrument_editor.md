@@ -75,6 +75,8 @@ Envelope shapes:
 ## Waveform [TTSCC]
 The waveform is only used by the SCC. Without it the SCC will not generate sound (even if the Tone is enabled). A waveform is a 32 byte sample that is played constantly (looped). Each instrument can be linked to 1 of 32 available waveform slots.
 
+In TTVoice the waveform can also be a sample: `A00`-`A1F` plays sample 00-1F on SCCVoice voice A, `B00`-`B1F` on voice B, instead of the SCC. The editor then shows the sample's info instead of the waveform. See <a href="sccvoice.md#sample-instruments">SCCVoice</a>.
+
 ## FM voice [TTFM][TTSMS]
 The FM Voice is only used by the OPLL. Next to the default 15 HW voices there are a set of software voice available. The last 16 voices are customs voices. These voices can be created/edited and will be saved. 
 

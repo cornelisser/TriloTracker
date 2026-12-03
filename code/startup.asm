@@ -259,18 +259,25 @@ init_mapper:
 	
 
 0:
-	;--- check if there is minimal room.
+	;--- check if there is minimal room (at least 1 song segment).
 	ld	a,c
-	and	a
-	jr.	nz,0f
+	cp	2
+	jr.	nc,0f
 
 	ld de,_NOT_ENOUGH_FREE_S
 	ld	c,_STROUT
 	call	5
 	jr. _TERM0
 
-	
+
 0:
+	;--- use at most MAX_SONG_SEGSIZE segments (size of song_list,
+	;--- and max_pattern must fit in 8 bits)
+	cp	MAX_SONG_SEGSIZE+1
+	jr.	c,88f
+	ld	a,MAX_SONG_SEGSIZE
+	ld	c,a
+88:
 	dec	a
 	add	a
 	add	a

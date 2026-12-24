@@ -175,7 +175,7 @@ ELSE
 	ld	a,(replay_chan_setup)
 	and	$01
 	jr.	z,99f
-	ld	a,$80			; Set highest bit to indicate 2/6 setup.
+	ld	a,$80			; Set highest bit to indicate 3/5 setup (3 PSG + 5 FM).
 99:
 	or	c
 ENDIF
